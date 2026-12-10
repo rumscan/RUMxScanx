@@ -141,12 +141,12 @@ if not LocalPlayer then
     end
 end
 if not LocalPlayer then
-    warn("[RUM AutoPro V3.1] Roblox client required.")
+    warn("[RUM SCANxGPT V3.4] Roblox client required.")
     return
 end
 local playerGui = LocalPlayer:WaitForChild("PlayerGui", 15)
 if not playerGui then
-    warn("[RUM AutoPro V3.1] Cannot access PlayerGui.")
+    warn("[RUM SCANxGPT V3.4] Cannot access PlayerGui.")
     return
 end
 
@@ -878,14 +878,15 @@ function AP.evaluateCoreReadinessContract(r, allCalls)
     local argsN = tonumber(r.argsN) or (r.sampleCalls and r.sampleCalls[1] and tonumber(r.sampleCalls[1].argsN)) or #params
     local hasInputSchema = (argsN == 0) or (#params > 0)
 
-    local pre = r.preconditions or ((type(allCalls) == "table" and r.remote) and FUZZ.learnPreconditions(r.remote, allCalls) or nil)
+    local pre = r.preconditions or ((type(allCalls) == "table" and r.remote and AP.Fuzz and type(AP.Fuzz.learnPreconditions) == "function") and AP.Fuzz.learnPreconditions(r.remote, allCalls) or nil)
     local succN = (type(pre) == "table" and tonumber(pre.successSamples)) or 0
     local failN = (type(pre) == "table" and tonumber(pre.failureSamples)) or 0
     local rulesN = (type(pre) == "table" and type(pre.numericRules) == "table") and #pre.numericRules or 0
     local hasPreconditions = (rulesN > 0) or (succN >= 1 and failN >= 1) or (succN >= 2)
 
     local diffKeysN = U.count(r.stateDiffKeys)
-    local hasStateData = (diffKeysN > 0) or (type(STATE.ramDataRef) == "table" and next(STATE.ramDataRef) ~= nil)
+    local ramRef = (AP.State and AP.State.ramDataRef) or nil
+    local hasStateData = (diffKeysN > 0) or (type(ramRef) == "table" and next(ramRef) ~= nil)
 
     local hasOutcome = (r.hasVerifiedPositive == true) or (r.hasVerifiedStateDiff == true) or (r.claimStatusObserved == true) or (r.actualRewardObserved == true) or (r.hasFailureSignals == true)
 
@@ -7361,7 +7362,7 @@ local function buildRemoteSummaryAndStarter(customRemotesList)
 
     local starter = {
         "-- ============================================================",
-        "-- RUM AUTO PRO V3.1 - PRECONDITION-AWARE AUTO STARTER TEMPLATE",
+        "-- RUM SCANxGPT V3.4 - PRECONDITION-AWARE AUTO STARTER TEMPLATE",
         "-- PlaceId : " .. tostring(AP.PLACE_ID) .. " (v" .. tostring(AP.PLACE_VERSION) .. ")",
         "-- Session : " .. AP.SESSION_ID,
         "-- Created : " .. U.utc(),
@@ -7415,7 +7416,7 @@ function AP.buildKaitunLoop(remotesSummary, actionMeta)
 
     local outLines = {
         "-- ============================================================",
-        "-- RUM AUTO PRO V3.1 - AUTO-DETECTED KAITUN LOOP (STANDALONE)",
+        "-- RUM SCANxGPT V3.4 - AUTO-DETECTED KAITUN LOOP (STANDALONE)",
         "-- PlaceId : " .. tostring(AP.PLACE_ID) .. " (v" .. tostring(AP.PLACE_VERSION) .. ")",
         "-- Session : " .. AP.SESSION_ID,
         "-- Created : " .. U.utc(),
@@ -7805,7 +7806,7 @@ function AP.exportAll(opts)
 
         local expDir = FS.ensureDir()
         local instrText = table.concat({
-            "=== RUM AUTO PRO V3.1 - ZIP EXPORT INSTRUCTIONS FOR AI ===",
+            "=== RUM SCANxGPT V3.4 - ZIP EXPORT INSTRUCTIONS FOR AI ===",
             "Thu muc xuat: " .. tostring(expDir),
             "Session     : " .. AP.SESSION_ID,
             "",
