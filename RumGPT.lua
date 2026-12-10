@@ -1,5 +1,5 @@
 -- =====================================================================
--- RUM_SCANxGPT V3.4.0 - V3.3 Core First / UI & data-quality maintenance
+-- RUM_SCANxGPT V3.4.1 FIXED (Trace/JSONL Backfill + GC-First + Tier3/4 Checkcaller Sync)
 -- Scope: UI preferences, UI task lifecycle, report accuracy, UTF-8 fallback,
 -- export buffer cleanup, and resource diagnostics. Original gameplay/network
 -- logic is unchanged. Static syntax checked; Roblox runtime not tested.
@@ -189,8 +189,8 @@ do
 end
 
 local AP = {
-    VERSION = "3.4.0-scanxgpt",
-    SELF_TEST_TOTAL = 62,
+    VERSION = "3.4.1-scanxgpt-fixed",
+    SELF_TEST_TOTAL = 63,
     PLACE_ID = game.PlaceId,
     PLACE_VERSION = (function() local ok, v = pcall(function() return game.PlaceVersion end); return ok and tonumber(v) or 0 end)(),
     SESSION_ID = ("AP33_%d_%04d"):format(os.time(), math.random(0, 9999)),
@@ -214,7 +214,7 @@ local AP = {
     uiRoot = nil,
     executorCaps = nil,
     encodingAudit = {},
-    lastSelfTestReport = { status = "NOT_RUN", total = 62, executed = 0, pass = 0, fail = 0, executedAtUtc = nil, results = {} },
+    lastSelfTestReport = { status = "NOT_RUN", total = 63, executed = 0, pass = 0, fail = 0, executedAtUtc = nil, results = {} },
     closed = false,
     busy = false,
     connections = {},
@@ -706,8 +706,14 @@ function FS.newSpill(filePath, opts)
         sp.enabled = ok and true or false
         return sp.enabled
     end
-    function sp.flush(maxBatches)
-        if not sp.enabled or sp.flushing then return 0 end
+    function sp.flush(maxBatches, waitIfBusy)
+        if not sp.enabled then return 0 end
+        if sp.flushing then
+            if not waitIfBusy then return 0 end
+            local tw = os.clock()
+            while sp.flushing and (os.clock() - tw) < 0.6 do task.wait(0.02) end
+            if sp.flushing then return 0 end
+        end
         sp.flushing = true
         local done = 0
         pcall(function()
@@ -3087,7 +3093,12 @@ function SPY.start()
                             SPY.stats.directSkippedDup = SPY.stats.directSkippedDup + 1
                             return oldFn(self, ...)
                         end
-                        if SPY.enabled and not SPY.fuzzBusy and not (checkcaller and checkcaller()) and typeof(self) == "Instance" then
+                        if SPY.enabled and not SPY.fuzzBusy and typeof(self) == "Instance" then
+                            local isCallerSelf = (not SPY.captureAllCallers) and (checkcaller and checkcaller())
+                            if isCallerSelf then
+                                SPY.stats.skippedByCheckcaller = SPY.stats.skippedByCheckcaller + 1
+                                return oldFn(self, ...)
+                            end
                             if SPY.isBlocked(self) then
                                 SPY.stats.blockedCalls = SPY.stats.blockedCalls + 1
                                 return nil
@@ -3129,7 +3140,12 @@ function SPY.start()
                         local orig = prevIdx(self, key)
                         if type(orig) == "function" then
                             return function(rem, ...)
-                                if (checkcaller and checkcaller()) or typeof(rem) ~= "Instance" then
+                                if typeof(rem) ~= "Instance" then
+                                    return orig(rem, ...)
+                                end
+                                local isCallerSelf = (not SPY.captureAllCallers) and (checkcaller and checkcaller())
+                                if isCallerSelf then
+                                    SPY.stats.skippedByCheckcaller = SPY.stats.skippedByCheckcaller + 1
                                     return orig(rem, ...)
                                 end
                                 if SPY.isBlocked(rem) then
@@ -4821,9 +4837,20 @@ function GC_SCAN.scanNow()
     for _, fw in ipairs({ "Knit", "BridgeNet", "BridgeNet2", "ByteNet", "Warp", "ReplicaController", "Cmdr", "Network", "Remotes" }) do
         if ReplicatedStorage:FindFirstChild(fw, true) then frameworks[#frameworks + 1] = fw end
     end
+    local gcProbeOk = false
     if type(getgc) == "function" then
         local okG, objs = pcall(getgc, true)
+        if not okG or type(objs) ~= "table" or #objs == 0 then
+            pcall(collectgarbage, "collect")
+            task.wait()
+            okG, objs = pcall(getgc, true)
+            if not okG or type(objs) ~= "table" then
+                logMsg("WARN", "getgc(true) that bai, thu fallback getgc(): " .. tostring(objs))
+                okG, objs = pcall(getgc)
+            end
+        end
         if okG and type(objs) == "table" then
+            gcProbeOk = true
             local seen = setmetatable({}, { __mode = "k" })
             for i, obj in ipairs(objs) do
                 if AP.closed then break end
@@ -4849,7 +4876,8 @@ function GC_SCAN.scanNow()
                         -- Skip pure keyword lookup sets (where every value is boolean true) to prevent self-capture
                         if #hits >= 2 and not allBoolTrue then
                             local safeData = SER.toJsonSafe(obj, {}, 0, { nodes = 0, maxNodes = 800 })
-                            local cHash = U.hash(U.jenc(safeData) or "")
+                            local encSafe = U.jenc(safeData)
+                            local cHash = encSafe and U.hash(encSafe) or ("unenc_" .. tostring(i))
                             if not seenContentHash[cHash] then
                                 seenContentHash[cHash] = true
                                 gcTables[#gcTables + 1] = { matchedKeys = hits, totalKeys = cnt, contentHash = cHash, data = safeData }
@@ -4861,7 +4889,12 @@ function GC_SCAN.scanNow()
                 end
                 if i % 5000 == 0 then task.wait() end
             end
+        else
+            logMsg("WARN", "getgc khong kha dung hoac tra loi: " .. tostring(objs))
         end
+    end
+    if not gcProbeOk and GC_SCAN.lastReport and #(GC_SCAN.lastReport.gcLiveDataTables or {}) > 0 then
+        gcTables = GC_SCAN.lastReport.gcLiveDataTables
     end
     if bestPlayerDataTbl then STATE.bindRamDataTable(bestPlayerDataTbl, "getgc_primary_playerdata") end
     if type(getsenv) == "function" then
@@ -5547,15 +5580,27 @@ function AP.validateExport(opts)
 
     local hashOk = (#report.missingFiles == 0 and #report.hashMismatches == 0 and #report.invalidJson == 0 and #report.orphanFiles == 0)
     local jsonlOk = (#report.invalidJsonl == 0)
-    local seqMismatch = false
+    local seqMismatch, seqMismatchReasons, seqMissingDelta = false, {}, 0
     for _, jr in ipairs(report.jsonlReports or {}) do
         if type(jr.sequenceAudit) == "table" then
-            if jr.sequenceAudit.hookCountMatchesDisk == false or (jr.sequenceAudit.sequenceGaps or 0) > 0 then
+            local sa = jr.sequenceAudit
+            local diskOut = (jr.recordCounts and jr.recordCounts.out) or 0
+            local expOut = tonumber(sa.expectedHookOutCalls)
+            if sa.hookCountMatchesDisk == false then
                 seqMismatch = true
+                local d = expOut and math.abs(expOut - diskOut) or 1
+                seqMissingDelta = seqMissingDelta + d
+                seqMismatchReasons[#seqMismatchReasons + 1] = ("diskOut=%d vs expectedOut=%s"):format(diskOut, tostring(expOut))
+            end
+            if (sa.sequenceGaps or 0) > 0 then
+                seqMismatch = true
+                seqMissingDelta = seqMissingDelta + (sa.sequenceGaps or 0)
+                seqMismatchReasons[#seqMismatchReasons + 1] = ("seqGaps=%d"):format(sa.sequenceGaps)
             end
         end
     end
     report.sequenceCountMismatch = seqMismatch
+    report.sequenceMismatchDetail = (#seqMismatchReasons > 0) and table.concat(seqMismatchReasons, "; ") or nil
     report.hashVerdict = (not hashOk) and "FAIL" or ((report.readableNoHashCount > 0) and "PARTIAL_NO_HASH" or "PASS")
     report.jsonlVerdict = (not jsonlOk) and "CORRUPT_LINES" or (seqMismatch and "SEQUENCE_MISMATCH" or "PASS")
 
@@ -5568,6 +5613,7 @@ function AP.validateExport(opts)
             report.hashPassButEventsLost = true
         end
     end
+    report.effectiveLostCount = math.max((report.traceAudit and report.traceAudit.downgradedCount) or 0, seqMissingDelta)
 
     if not hashOk or not jsonlOk then
         report.verdict = "FAIL"
@@ -7150,12 +7196,12 @@ function AP.scanAll(progressCb)
     AP.busy = true
     local ok, err = pcall(function()
         if not SPY.enabled then SPY.start() end
-        if progressCb then pcall(progressCb, "1/4 Decompile ma nguon gameplay...") end
-        SRC.scanAll(progressCb)
-        if progressCb then pcall(progressCb, "2/4 Trich xuat Data Modules & Fuzz Seeds...") end
-        DATA_MOD.scanAll(progressCb)
-        if progressCb then pcall(progressCb, "3/4 Quet Live State + getgc(true) + getsenv...") end
+        if progressCb then pcall(progressCb, "1/4 Quet Live State + getgc(true) + getsenv...") end
         GC_SCAN.scanNow()
+        if progressCb then pcall(progressCb, "2/4 Decompile ma nguon gameplay...") end
+        SRC.scanAll(progressCb)
+        if progressCb then pcall(progressCb, "3/4 Trich xuat Data Modules & Fuzz Seeds...") end
+        DATA_MOD.scanAll(progressCb)
         if progressCb then pcall(progressCb, "4/4 Scanning World Map, UI Callbacks & Kaitun Intel...") end
         WORLD.scanNow()
         UI_MAP.scanNow()
@@ -7647,7 +7693,15 @@ function AP.exportAll(opts)
 
     local validationReport = nil
     local okExp, errExp = pcall(function()
-        -- BUG-08 FIX: Wait briefly for any in-flight 0.65s causal outcome diffs to settle before freezing snapshot
+        -- 1. Run missing scans BEFORE freezing snapshot so new remotes fired during scan never desync counts
+        if not opts.skipRefresh then
+            if not GC_SCAN.lastReport then GC_SCAN.scanNow() end
+            if not WORLD.lastReport then WORLD.scanNow() end
+            if not UI_MAP.lastReport then UI_MAP.scanNow() end
+            if AP.KaitunIntel and not AP.KaitunIntel.lastReport then pcall(AP.KaitunIntel.scanNow) end
+        end
+
+        -- 2. Wait briefly for any in-flight 0.65s causal outcome diffs to settle before freezing snapshot
         if not opts.backend and #SPY.logs > 0 then
             local newest = SPY.logs[#SPY.logs]
             if newest and newest.outcome == "unobserved" and type(newest.clock) == "number" then
@@ -7656,44 +7710,70 @@ function AP.exportAll(opts)
             end
         end
 
-        -- BUG-04 FIX: Flush live spill (stored in PlaceDir outside sessionDir) & capture immutable snapshot bytes
+        -- 3. Flush live spill (wait if background flusher busy) & read immutable snapshot bytes
         local frozenSpillStats = nil
-        local rawSnapshotText = nil
-        local expectedOutCallsAtFreeze = SPY.stats.outCalls
-        if SPY.spill and SPY.spill.enabled then
-            pcall(SPY.spill.flush, 40)
+        local rawSnapshotText = ""
+        if not opts.backend and SPY.spill and SPY.spill.enabled then
+            pcall(SPY.spill.flush, 40, true)
             frozenSpillStats = SPY.spill.stats()
-            local readFn = (opts.backend and opts.backend.read) or readfile
+            local readFn = readfile
             if type(readFn) == "function" and type(frozenSpillStats.file) == "string" then
                 local okSp, spRaw = pcall(readFn, frozenSpillStats.file)
                 if okSp and type(spRaw) == "string" then rawSnapshotText = spRaw end
             end
         end
-        if rawSnapshotText == nil and #SPY.logs > 0 then
-            -- Fallback: materialize JSONL snapshot directly from SPY.logs if spill file was unavailable (e.g., backend test)
-            local fallbackLines = {}
-            for _, e in ipairs(SPY.logs) do
-                local lOut = U.jenc({ k = "out", eid = e.eventId, seq = e.seq, t = e.t, m = e.method, via = e.via, r = e.remote, sub = e.subCommand, n = e.argsN, a = e.argsLuau, caller = e.caller })
-                if lOut then fallbackLines[#fallbackLines + 1] = U.redact(lOut) end
-                if e.stateDiff ~= nil or e.hadRewardNotice or e.failureReason ~= nil then
-                    local lOc = U.jenc({ k = "outcome", eid = e.eventId, seq = e.seq, t = e.t, r = e.remote, outcome = e.outcome, tier = e.evidenceTier, diff = e.stateDiff, rew = e.rewardNotice, hadRew = e.hadRewardNotice == true, gain = e.hadActualRewardGain == true, fail = e.failureReason })
-                    if lOc then fallbackLines[#fallbackLines + 1] = U.redact(lOc) end
+
+        -- 4. Freeze SPY.logs boundary & backfill any missing k="out" / k="outcome" lines into rawSnapshotText
+        local frozenLogsCount = #SPY.logs
+        local frozenOutCalls = SPY.stats.outCalls
+        local seenOutSeq, seenOutcomeEid = {}, {}
+        local diskOutCount = 0
+        if #rawSnapshotText > 0 then
+            for line in rawSnapshotText:gmatch("[^\r\n]+") do
+                local dec = U.jdec(line)
+                if type(dec) == "table" then
+                    if dec.k == "out" then
+                        diskOutCount = diskOutCount + 1
+                        local sq = tonumber(dec.seq)
+                        if sq then seenOutSeq[sq] = true end
+                    elseif dec.k == "outcome" and type(dec.eid) == "string" then
+                        seenOutcomeEid[dec.eid] = true
+                    end
                 end
             end
-            rawSnapshotText = (#fallbackLines > 0) and (table.concat(fallbackLines, "\n") .. "\n") or ""
         end
-
-        if not opts.skipRefresh then
-            if not GC_SCAN.lastReport then GC_SCAN.scanNow() end
-            if not WORLD.lastReport then WORLD.scanNow() end
-            if not UI_MAP.lastReport then UI_MAP.scanNow() end
-            if AP.KaitunIntel and not AP.KaitunIntel.lastReport then pcall(AP.KaitunIntel.scanNow) end
+        local backfillLines = {}
+        for i = 1, frozenLogsCount do
+            local e = SPY.logs[i]
+            if type(e) == "table" and tonumber(e.seq) then
+                if not seenOutSeq[e.seq] then
+                    local lOut = U.jenc({ k = "out", eid = e.eventId, seq = e.seq, t = e.t, m = e.method, via = e.via, r = e.remote, sub = e.subCommand, n = e.argsN, a = e.argsLuau, caller = e.caller })
+                    if lOut then
+                        backfillLines[#backfillLines + 1] = U.redact(lOut)
+                        seenOutSeq[e.seq] = true
+                        diskOutCount = diskOutCount + 1
+                    end
+                end
+                if (e.stateDiff ~= nil or e.hadRewardNotice or e.failureReason ~= nil) and type(e.eventId) == "string" and not seenOutcomeEid[e.eventId] then
+                    local lOc = U.jenc({ k = "outcome", eid = e.eventId, seq = e.seq, t = e.t, r = e.remote, outcome = e.outcome, tier = e.evidenceTier, diff = e.stateDiff, rew = e.rewardNotice, hadRew = e.hadRewardNotice == true, gain = e.hadActualRewardGain == true, fail = e.failureReason })
+                    if lOc then
+                        backfillLines[#backfillLines + 1] = U.redact(lOc)
+                        seenOutcomeEid[e.eventId] = true
+                    end
+                end
+            end
         end
+        if #backfillLines > 0 then
+            if #rawSnapshotText > 0 and rawSnapshotText:sub(-1) ~= "\n" then rawSnapshotText = rawSnapshotText .. "\n" end
+            rawSnapshotText = rawSnapshotText .. table.concat(backfillLines, "\n") .. "\n"
+        end
+        local expectedOutCallsAtFreeze = (LOSS.remoteLogsDropped > 0) and frozenOutCalls or diskOutCount
 
         -- 1. 01_REMOTES_SPY_LUAU.json + 01b_REMOTES_RAW.jsonl (immutable) + 01_REMOTES_COMPACT.json
         local remotesSummary, starterLuau, actionMeta = buildRemoteSummaryAndStarter()
         local leanLogs = {}
-        for i, e in ipairs(SPY.logs) do
+        for i = 1, frozenLogsCount do
+            local e = SPY.logs[i]
             leanLogs[i] = {
                 eventId = e.eventId, seq = e.seq, t = e.t, method = e.method, via = e.via, remote = e.remote,
                 subCommand = e.subCommand, correlationToken = e.correlationToken, argsN = e.argsN, argsLuau = e.argsLuau,
@@ -8034,12 +8114,14 @@ function AP.exportAll(opts)
             #writtenList, verifiedCnt, unverifiedCnt, tostring(dir), tostring(validationReport and validationReport.verdict or "SKIP")))
         logMsg("INFO", "Duong dan da copy vao Clipboard! De nen ZIP: mo File Explorer -> " .. tostring(dir) .. " -> Ctrl+A -> Compress to ZIP.")
     else
-        logMsg("ERROR", ("XUAT CANH BAO: failed=%d, validator=%s (missing=%d, hashErr=%d, jsonErr=%d, orphan=%d)"):format(
+        local seqDet = (validationReport and validationReport.sequenceMismatchDetail) and (" | " .. validationReport.sequenceMismatchDetail) or ""
+        logMsg("ERROR", ("XUAT CANH BAO: failed=%d, validator=%s (missing=%d, hashErr=%d, jsonErr=%d, orphan=%d, lost=%d%s)"):format(
             failedCnt, tostring(validationReport and validationReport.verdict),
             #(validationReport and validationReport.missingFiles or {}),
             #(validationReport and validationReport.hashMismatches or {}),
             #(validationReport and validationReport.invalidJson or {}),
-            #(validationReport and validationReport.orphanFiles or {})))
+            #(validationReport and validationReport.orphanFiles or {}),
+            (validationReport and validationReport.effectiveLostCount) or 0, seqDet))
     end
     return okAll, dir, writtenList, validationReport
 end
@@ -8635,6 +8717,14 @@ function AP.runSelfTests()
     tests[#tests + 1] = { "62. Self-test inventory matches metadata", function()
         return #tests == AP.SELF_TEST_TOTAL, tostring(#tests)
     end }
+    tests[#tests + 1] = { "63. V3.4.1 Regression: effectiveLostCount > 0 & sequenceMismatchDetail set on JSONL mismatch", function()
+        local mem = {}
+        local bk = { write = function(p, d) mem[p] = d end, read = function(p) return mem[p] end, exists = function(p) return mem[p] ~= nil end, listfiles = function() return { "01b_REMOTES_RAW.jsonl", "10_BUNDLE_MANIFEST.json" } end }
+        local rj = FS.writeVerified("01b_REMOTES_RAW.jsonl", '{"k":"in","r":"RS.Note"}\n', { backend = bk, fullPath = "01b_REMOTES_RAW.jsonl", noTrack = true })
+        FS.writeJson("10_BUNDLE_MANIFEST.json", { exportDir = "d", files = { rj } }, { backend = bk, fullPath = "10_BUNDLE_MANIFEST.json", noTrack = true })
+        local v = AP.validateExport({ backend = bk, manifestPath = "10_BUNDLE_MANIFEST.json", expectedOutCalls = 2, skipTraceAudit = true })
+        return (v.verdict == "PASS_WITH_TRACE_DOWNGRADE" and v.effectiveLostCount == 2 and type(v.sequenceMismatchDetail) == "string"), tostring(v.effectiveLostCount) .. "|" .. tostring(v.sequenceMismatchDetail)
+    end }
     local pass, fail, results = 0, 0, {}
     for _, tc in ipairs(tests) do
         local ok, res, note = pcall(tc[2])
@@ -8741,7 +8831,7 @@ end
 -- Header gon 36px voi 3 nut ngon tay: LOG, -, X
 local hdr = mk("Frame", main, { Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = PAL.panel, BorderSizePixel = 0, Active = true })
 mk("UICorner", hdr, { CornerRadius = UDim.new(0, 10) })
-mk("TextLabel", hdr, { Text = "RUM SCANxGPT V3.4", Position = UDim2.fromOffset(10, 4), Size = UDim2.new(1, -138, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = PAL.accent, TextXAlignment = Enum.TextXAlignment.Left })
+mk("TextLabel", hdr, { Text = "RUM SCANxGPT V3.4.1", Position = UDim2.fromOffset(10, 4), Size = UDim2.new(1, -138, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = PAL.accent, TextXAlignment = Enum.TextXAlignment.Left })
 mk("TextLabel", hdr, { Text = ("Unified Mobile+PC | UI: %s"):format(tostring(uiContainerKind)), Position = UDim2.fromOffset(10, 20), Size = UDim2.new(1, -138, 0, 13), BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 9, TextColor3 = PAL.muted, TextXAlignment = Enum.TextXAlignment.Left })
 
 local logToggleBtn = mk("TextButton", hdr, { Text = logExpanded and "LOG:ON" or "LOG:OFF", Position = UDim2.new(1, -124, 0, 4), Size = UDim2.fromOffset(52, 28), BackgroundColor3 = logExpanded and PAL.blue or PAL.sub, TextColor3 = PAL.text, Font = Enum.Font.GothamBold, TextSize = 10, BorderSizePixel = 0 })
@@ -8984,8 +9074,9 @@ addConn(expBtn.MouseButton1Click, function()
                 valRep.readableNoHashCount or 0))
         elseif valRep and valRep.verdict == "PASS_WITH_TRACE_DOWNGRADE" then
             expBtn.BackgroundColor3 = PAL.amber
-            AP.setRunState("ERROR", "EXPORT", ("HASH PASS NHUNG MAT SU KIEN (%d) -> 24_E2E_TRACE_RECONCILIATION.json"):format(
-                valRep.traceAudit and valRep.traceAudit.downgradedCount or 0))
+            local lostN = valRep.effectiveLostCount or (valRep.traceAudit and valRep.traceAudit.downgradedCount) or 0
+            local det = valRep.sequenceMismatchDetail and (" [" .. valRep.sequenceMismatchDetail .. "]") or ""
+            AP.setRunState("ERROR", "EXPORT", ("HASH PASS NHUNG MAT SU KIEN (%d)%s -> 24_E2E_TRACE_RECONCILIATION.json"):format(lostN, det))
         elseif valRep and valRep.hashPassButJsonlCorrupt then
             expBtn.BackgroundColor3 = PAL.red
             AP.setRunState("ERROR", "EXPORT", (".JSONL CO DONG LOI (%d tep) -> 21_EXPORT_VALIDATION.json"):format(
@@ -9088,7 +9179,7 @@ else
         local pN = (okZ and zc == 1 and 1 or 0) + (okH and 1 or 0) + (okS and 1 or 0)
         AP.lastSelfTestReport = { status = (pN == 3) and "SMOKE_PASS_3_OF_3" or "SMOKE_FAIL", executedAtUtc = U.utc(), total = AP.SELF_TEST_TOTAL, executed = 3, pass = pN, fail = 3 - pN, scope = "BOOT_SMOKE_ONLY", results = {} }
     end)
-    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM SCANxGPT V3.4.")
+    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM SCANxGPT V3.4.1.")
 end
-logMsg("INFO", ("RUM SCANxGPT V3.4 ready! UI=%s | Exec=%s | Dir=%s"):format(
+logMsg("INFO", ("RUM SCANxGPT V3.4.1 ready! UI=%s | Exec=%s | Dir=%s"):format(
     tostring(AP.UI_CONTAINER_KIND), tostring(AP.executorCaps and AP.executorCaps.executor or "?"), tostring(FS.ensureDir())))
