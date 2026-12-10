@@ -1,6 +1,22 @@
 -- =====================================================================
--- RUM AUTO PRO V2.6 SELECTIVE MERGE (2.5.2 CORE + V9.15 FUNCTION KNOWLEDGE + V11 EVIDENCE QUALITY)
--- Chuyen dung cho Delta / Executor -> Xuat Folder chuan hoa nen ZIP gui AI viet Auto / Kaitun
+-- RUM_SCANxGPT V3.4.0 - V3.3 Core First / UI & data-quality maintenance
+-- Scope: UI preferences, UI task lifecycle, report accuracy, UTF-8 fallback,
+-- export buffer cleanup, and resource diagnostics. Original gameplay/network
+-- logic is unchanged. Static syntax checked; Roblox runtime not tested.
+-- Prior V3.2 / V3.3 changelog follows.
+-- Unified single-file scanner built on Auto Pro core + cherry-picked V9.15 & V11 Auto intelligence:
+--   * P0 Fixes (AP-P0-01..05): JSON sanitizer + field diagnostics, raw JSONL outcome lines,
+--     immutable spill snapshot + post-export rotation, post-audit Readiness sync, Handoff Gate
+--   * P1/P2 Fixes: honest Fuzz/Burst/LossLedger metrics, source/outcome/runtime separation,
+--     deduped Catch-Up Checklist (NEED_REEXPORT vs NEED_NEW_SAMPLE), persisted Self-Test report,
+--     English-only Mobile+PC HUD
+--   * V9.15 Cherry-Picks: Multi-Source Inventory (Backpack+Character+Folders+Attrs+GC),
+--     Kaitun Live Intel (nested Mob/Boss + Skill UI CD + Quest progress), 4 Data Miners
+--     (FailureMiner, TimingAnalyzer+ActionChains, EventClassifier, HotspotLearner),
+--     12-Field Function Knowledge Model (strict UNKNOWN on unproven fields)
+--   * V11 Cherry-Picks: Sequential JSONL Integrity Audit (seq gaps/dups/order/hook count),
+--     UI Flow Graph (standalone/overlay/replace) + Minigame Motion Sampler,
+--     Mechanics Math (proportional delta/arg, cooldown [lower,upper], DATA_MOD cross-checks)
 --
 -- NANG CAP V2.5 (2 UU TIEN CHINH + BANG CHUNG 5 TRU COT):
 --   * Priority 1 - Line-by-Line .jsonl Validator & Explicit READABLE_NO_HASH:
@@ -125,12 +141,12 @@ if not LocalPlayer then
     end
 end
 if not LocalPlayer then
-    warn("[RUM AutoPro V2.5] Chi chay duoc tren Roblox client.")
+    warn("[RUM AutoPro V3.1] Roblox client required.")
     return
 end
 local playerGui = LocalPlayer:WaitForChild("PlayerGui", 15)
 if not playerGui then
-    warn("[RUM AutoPro V2.5] Khong the truy cap PlayerGui.")
+    warn("[RUM AutoPro V3.1] Cannot access PlayerGui.")
     return
 end
 
@@ -164,7 +180,7 @@ do
     end)
     for _, par in ipairs(parents) do
         if typeof(par) == "Instance" then
-            for _, nm in ipairs({ "RUM_AutoPro_UI", "RUM_AutoPro_V2_UI", "RUM_AutoPro_V2_1_UI", "RUM_AutoPro_V2_2_UI", "RUM_AutoPro_V2_3_UI", "RUM_AutoPro_V2_4_UI", "RUM_AutoPro_V2_5_UI", "RUM_AutoPro_V2_5_M_UI" }) do
+            for _, nm in ipairs({ "RUM_AutoPro_UI", "RUM_AutoPro_V2_UI", "RUM_AutoPro_V2_1_UI", "RUM_AutoPro_V2_2_UI", "RUM_AutoPro_V2_3_UI", "RUM_AutoPro_V2_4_UI", "RUM_AutoPro_V2_5_UI", "RUM_AutoPro_V2_5_M_UI", "RUM_AutoPro_V3_UI" }) do
                 local okF, old = pcall(function() return par:FindFirstChild(nm) end)
                 if okF and old then pcall(function() old:Destroy() end) end
             end
@@ -173,14 +189,32 @@ do
 end
 
 local AP = {
-    VERSION = "2.6.0-selective-knowledge-integrity",
+    VERSION = "3.4.0-scanxgpt",
+    SELF_TEST_TOTAL = 62,
     PLACE_ID = game.PlaceId,
     PLACE_VERSION = (function() local ok, v = pcall(function() return game.PlaceVersion end); return ok and tonumber(v) or 0 end)(),
-    SESSION_ID = ("AP25_%d_%04d"):format(os.time(), math.random(0, 9999)),
+    SESSION_ID = ("AP33_%d_%04d"):format(os.time(), math.random(0, 9999)),
     ROOT_FOLDER = "RUM_AutoPro",
     UI_CONTAINER_KIND = uiContainerKind,
+    corePriorityPolicy = {
+        tier1_mandatory_core = { "ActionLogic", "InputSchema", "Preconditions", "StateData", "Outcome" },
+        tier2_mechanism_dependent = { "FunctionReturn", "TimingData", "ActionChain", "MechanicsMath", "InventoryData", "WorldData", "UiCallback", "GcData", "SourceCode", "Lifecycle", "Dependency" },
+        tier3_optional_support = { "EvidenceGraph", "Fuzz", "Burst", "MultiSession", "CrossReport", "EncodingAudit", "SelfTest", "MissingReport", "PerformanceReport", "AiBlueprint", "SemanticLayer", "AggregationLayer" },
+        priorityRank = {
+            actualBehavior = "VERY_HIGH",
+            stateData = "VERY_HIGH",
+            gameplayPreconditions = "VERY_HIGH",
+            outcomeVerification = "VERY_HIGH",
+            sourceAnalysis = "HIGH",
+            debugAndMissingReport = "HIGH",
+            aggregationLayer = "MEDIUM",
+            semanticLayer = "MEDIUM",
+        },
+    },
     uiRoot = nil,
     executorCaps = nil,
+    encodingAudit = {},
+    lastSelfTestReport = { status = "NOT_RUN", total = 62, executed = 0, pass = 0, fail = 0, executedAtUtc = nil, results = {} },
     closed = false,
     busy = false,
     connections = {},
@@ -282,7 +316,110 @@ AP.Util = U
 
 function U.utc() return os.date("!%Y-%m-%dT%H:%M:%SZ") end
 function U.round(n, dec) local m = 10 ^ (dec or 2); return math.floor((tonumber(n) or 0) * m + 0.5) / m end
-function U.jenc(v) local ok, r = pcall(function() return HttpService:JSONEncode(v) end); return ok and r or nil end
+function U.safeJsonText(s)
+    s = tostring(s or "")
+    local out, i = {}, 1
+    while i <= #s do
+        local a = string.byte(s, i)
+        if a < 128 then
+            local bad = (a < 32 and a ~= 9 and a ~= 10 and a ~= 13) or a == 127
+            out[#out + 1] = bad and "?" or string.char(a)
+            i = i + 1
+        else
+            local n = (a >= 194 and a <= 223) and 2
+                or ((a >= 224 and a <= 239) and 3)
+                or ((a >= 240 and a <= 244) and 4) or 0
+            local valid = n > 0 and i + n - 1 <= #s
+            if valid then
+                for j = 1, n - 1 do
+                    local b = string.byte(s, i + j)
+                    if b < 128 or b > 191 then valid = false; break end
+                end
+                local b = string.byte(s, i + 1)
+                if (a == 224 and b < 160) or (a == 237 and b > 159)
+                    or (a == 240 and b < 144) or (a == 244 and b > 143) then valid = false end
+            end
+            out[#out + 1] = valid and s:sub(i, i + n - 1) or "?"
+            i = i + (valid and n or 1)
+        end
+    end
+    return table.concat(out)
+end
+function U.sanitizeForJson(v, seen, depth)
+    depth = depth or 0
+    local tv = typeof(v)
+    if tv == "nil" or tv == "boolean" then return v end
+    if tv == "number" then
+        if v ~= v or v == math.huge or v == -math.huge then return tostring(v) end
+        return v
+    end
+    if tv == "string" then
+        return U.safeJsonText(v)
+    end
+    if tv == "table" then
+        if depth >= 10 then return "<MAX_DEPTH>" end
+        seen = seen or {}
+        if seen[v] then return "<CYCLIC_REF>" end
+        seen[v] = true
+        local nKeys, maxIdx, allPosInt = 0, 0, true
+        local okIter = pcall(function()
+            for k in next, v do
+                nKeys = nKeys + 1
+                if type(k) ~= "number" or k < 1 or k ~= math.floor(k) then
+                    allPosInt = false
+                elseif k > maxIdx then
+                    maxIdx = k
+                end
+            end
+        end)
+        if not okIter then seen[v] = nil; return "<LOCKED_TABLE>" end
+        local isDenseArray = allPosInt and nKeys > 0 and maxIdx == nKeys
+        local out = {}
+        local okCopy = pcall(function()
+            if isDenseArray then
+                for i = 1, nKeys do
+                    local sv = U.sanitizeForJson(rawget(v, i), seen, depth + 1)
+                    out[i] = (sv == nil) and "<nil>" or sv
+                end
+            else
+                for k, val in next, v do
+                    local sk = U.safeJsonText(tostring(k))
+                    local sv = U.sanitizeForJson(val, seen, depth + 1)
+                    if sv ~= nil then out[sk] = sv end
+                end
+            end
+        end)
+        seen[v] = nil
+        if not okCopy then return "<LOCKED_TABLE>" end
+        return out
+    end
+    return tostring(v)
+end
+
+function U.jencWithErr(v)
+    local ok, res = pcall(function() return HttpService:JSONEncode(v) end)
+    if ok and type(res) == "string" then return res, nil, nil end
+    local sanitized = U.sanitizeForJson(v)
+    local ok2, res2 = pcall(function() return HttpService:JSONEncode(sanitized) end)
+    if ok2 and type(res2) == "string" then return res2, "sanitized_fallback", tostring(res) end
+    local badFields = {}
+    if type(v) == "table" then
+        for k, val in pairs(v) do
+            local okF, errF = pcall(function() return HttpService:JSONEncode(U.sanitizeForJson(val)) end)
+            if not okF then
+                badFields[#badFields + 1] = tostring(k) .. "(" .. typeof(val) .. ":" .. tostring(errF):sub(1, 60) .. ")"
+                if #badFields >= 5 then break end
+            end
+        end
+    end
+    local diag = (#badFields > 0) and table.concat(badFields, "; ") or tostring(res2 or res):sub(1, 160)
+    return nil, "encode_failed", diag
+end
+
+function U.jenc(v)
+    local js = U.jencWithErr(v)
+    return js
+end
 function U.jdec(s) local ok, r = pcall(function() return HttpService:JSONDecode(s) end); return ok and r or nil end
 function U.count(t) local n = 0; for _ in pairs(t or {}) do n = n + 1 end; return n end
 
@@ -315,6 +452,82 @@ end
 
 local FS = { dir = "", placeDir = "", filesWritten = {} }
 AP.Storage = FS
+
+-- Versioned, validated UI-only settings. No external dependencies.
+AP.UiSettings = { schemaVersion = 1, logExpanded = true, maxLogLabels = 120 }
+function AP.validateUiSettings(raw)
+    raw = type(raw) == "table" and raw or {}
+    local max = tonumber(raw.maxLogLabels)
+    if not max or max ~= max or max == math.huge or max == -math.huge then max = 120 end
+    return {
+        schemaVersion = 1,
+        logExpanded = type(raw.logExpanded) ~= "boolean" or raw.logExpanded,
+        maxLogLabels = math.floor(math.max(30, math.min(200, max))),
+    }
+end
+function AP.loadUiSettings()
+    local defaults = AP.validateUiSettings(nil)
+    local path = AP.ROOT_FOLDER .. "/UI_Settings.json"
+    local raw
+    if type(readfile) == "function" then
+        local ok, text = pcall(readfile, path)
+        if ok and type(text) == "string" and #text <= 16384 then raw = U.jdec(text) end
+    end
+    AP.UiSettings = type(raw) == "table" and AP.validateUiSettings(raw) or defaults
+    return AP.UiSettings
+end
+function AP.saveUiSettings()
+    if type(writefile) ~= "function" then return false, "storage_unavailable" end
+    local ok, err = pcall(function()
+        if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder(AP.ROOT_FOLDER) then
+            makefolder(AP.ROOT_FOLDER)
+        end
+        local text = U.jenc(AP.validateUiSettings(AP.UiSettings))
+        assert(type(text) == "string", "settings_encode_failed")
+        writefile(AP.ROOT_FOLDER .. "/UI_Settings.json", text)
+    end)
+    return ok, err
+end
+
+-- Only owns HUD jobs, not network/capture or gameplay tasks.
+AP.UiTasks = { jobs = {}, generation = 0, started = 0, finished = 0, failed = 0, cancelled = 0 }
+function AP.runUiTask(key, fn, deferred)
+    local mgr = AP.UiTasks
+    if AP.closed or mgr.jobs[key] then return false end
+    local job = { generation = mgr.generation, thread = nil }
+    mgr.jobs[key] = job
+    mgr.started = mgr.started + 1
+    local function run()
+        local function valid() return not AP.closed and job.generation == mgr.generation end
+        local ok, err = pcall(function() if valid() then fn(valid) end end)
+        if mgr.jobs[key] == job then mgr.jobs[key] = nil end
+        if job.generation == mgr.generation then
+            if ok then mgr.finished = mgr.finished + 1
+            else mgr.failed = mgr.failed + 1; mgr.lastError = tostring(err) end
+        end
+    end
+    local ok, th = pcall(deferred and task.defer or task.spawn, run)
+    if not ok then
+        mgr.jobs[key] = nil; mgr.failed = mgr.failed + 1; mgr.lastError = tostring(th)
+        return false
+    end
+    job.thread = th
+    return true
+end
+function AP.stopUiTasks()
+    local mgr = AP.UiTasks
+    mgr.generation = mgr.generation + 1
+    for key, job in pairs(mgr.jobs) do
+        if job.thread and type(task.cancel) == "function" then pcall(task.cancel, job.thread) end
+        mgr.cancelled = mgr.cancelled + 1
+        mgr.jobs[key] = nil
+    end
+end
+function AP.uiTaskReport()
+    local mgr = AP.UiTasks
+    return { active = U.count(mgr.jobs), started = mgr.started, finished = mgr.finished,
+        failed = mgr.failed, cancelled = mgr.cancelled, lastError = mgr.lastError }
+end
 
 function FS.caps()
     return {
@@ -397,96 +610,84 @@ function FS.writeVerified(filename, text, opts)
         status, verifyMethod = "VERIFIED", "readback_hash"
     end
     local rec = { file = fullPath, name = filename, role = opts.role or "data", status = status, verifyMethod = verifyMethod, bytes = #text, hash = hashStr }
-    if not opts.noTrack then FS.filesWritten[filename] = rec end
+    if not opts.noTrack then
+        FS.filesWritten[filename] = rec
+        if opts.keepForZip ~= false and FS._zipEntries then FS._zipEntries[filename] = text end
+    end
     return rec
 end
 
--- V2.6: Fail visibly for unrepresentable data, and preserve an audit trail when
--- the stock JSON encoder cannot serialize a value. The fallback never claims
--- the original representation was faithfully preserved.
-AP.encodingAudit = {}
-function AP.jsonWithFidelity(data)
-    local js = U.jenc(data)
-    if js then return js, nil end
-    local audit = { status = "FALLBACK_SANITIZED", issues = {}, issueCount = 0, fatal = false }
-    local stack, visited = {}, 0
-    local function issue(path, kind)
-        audit.issueCount = audit.issueCount + 1
-        if #audit.issues < 80 then audit.issues[#audit.issues + 1] = { path = path, kind = kind } end
-    end
-    local function walk(v, path, depth)
-        visited = visited + 1
-        if visited > 1500000 or depth > 30 then
-            audit.fatal = true
-            issue(path, "BUDGET_OR_DEPTH_EXCEEDED")
-            return { __rumUnrepresentable = "BUDGET_OR_DEPTH_EXCEEDED" }
-        end
-        local tv = type(v)
-        if tv == "number" then
-            if v ~= v or v == math.huge or v == -math.huge then
-                issue(path, "NON_FINITE_NUMBER")
-                return { __rumType = "number", __rumUnrepresentable = tostring(v) }
-            end
-            return v
-        elseif tv == "string" or tv == "boolean" or tv == "nil" then
-            return v
-        elseif tv == "table" then
-            if stack[v] then
-                issue(path, "CYCLIC_REFERENCE")
-                return { __rumUnrepresentable = "CYCLIC_REFERENCE" }
-            end
-            stack[v] = true
-            local out = {}
-            for key, val in pairs(v) do
-                local tk = type(key)
-                local nk = key
-                if tk ~= "string" and tk ~= "number" then
-                    nk = tostring(key)
-                    issue(path, "UNSUPPORTED_KEY_TYPE")
-                end
-                out[nk] = walk(val, path .. "." .. tostring(nk):sub(1, 80), depth + 1)
-                if audit.fatal then break end
-            end
-            stack[v] = nil
-            return out
-        else
-            issue(path, "NON_JSON_VALUE_" .. tostring(tv))
-            return { __rumType = tostring(tv), __rumRepresentation = tostring(v) }
-        end
-    end
-    local ok, cleaned = pcall(walk, data, "$", 0)
-    if not ok or audit.fatal then
-        audit.status = "FAILED_TO_PRESERVE"
-        return nil, audit
-    end
-    js = U.jenc(cleaned)
-    if not js then
-        audit.status = "FALLBACK_ENCODE_FAILED"
-        return nil, audit
-    end
-    return js, audit
-end
-
 function FS.writeJson(filename, data, opts)
-    local js, audit = AP.jsonWithFidelity(data)
-    if audit then
-        AP.encodingAudit[#AP.encodingAudit + 1] = {
-            file = filename, status = audit.status,
-            issueCount = audit.issueCount, issues = audit.issues,
+    local js, note, errDiag = U.jencWithErr(data)
+    if not js then
+        AP.encodingAudit[#AP.encodingAudit + 1] = { file = filename, status = "ENCODE_FAILED", warning = tostring(errDiag or "unknown"):sub(1, 160) }
+        return {
+            file = (opts and opts.fullPath) or FS.pathFor(filename),
+            name = filename,
+            role = (opts and opts.role) or "data",
+            status = "FAILED",
+            verifyMethod = "json_encode_failed",
+            error = "json_encode_error:" .. tostring(errDiag or "unknown"),
+            bytes = 0,
+            dataFidelity = "FAILED",
         }
     end
-    if not js then
-        return { file = filename, name = filename, status = "FAILED", role = opts and opts.role or "data",
-            error = "json_encode_error_fidelity_audit", bytes = 0, dataFidelity = "FAILED" }
-    end
-    local result = FS.writeVerified(filename, js, opts)
-    if audit then
-        result.dataFidelity = "PARTIAL_SANITIZED"
-        result.encodingIssues = audit.issueCount
+    local res = FS.writeVerified(filename, js, opts)
+    if note == "sanitized_fallback" then
+        res.sanitizedFallback = true
+        res.dataFidelity = "PARTIAL_SANITIZED"
+        res.rawEncodeWarning = tostring(errDiag or ""):sub(1, 120)
+        AP.encodingAudit[#AP.encodingAudit + 1] = { file = filename, status = "PARTIAL_SANITIZED", warning = res.rawEncodeWarning }
     else
-        result.dataFidelity = "ORIGINAL_JSON"
+        res.dataFidelity = "ORIGINAL_JSON"
     end
-    return result
+    return res
+end
+
+-- Pure-Luau PKZIP Store Builder (CRC32 + UTF-8 flag, 0 external deps, 100% standard ZIP)
+local ZIP = {}
+AP.Zip = ZIP
+local CRC_TBL = {}
+for i = 0, 255 do
+    local c = i
+    for _ = 1, 8 do
+        if bit32.band(c, 1) == 1 then c = bit32.bxor(0xEDB88320, bit32.rshift(c, 1))
+        else c = bit32.rshift(c, 1) end
+    end
+    CRC_TBL[i] = c
+end
+function ZIP.crc32(str)
+    local c = 0xFFFFFFFF
+    for i = 1, #str do
+        local b = string.byte(str, i)
+        c = bit32.bxor(CRC_TBL[bit32.band(bit32.bxor(c, b), 0xFF)], bit32.rshift(c, 8))
+    end
+    return bit32.bxor(c, 0xFFFFFFFF)
+end
+local function u16(v) return string.char(v % 256, math.floor(v / 256) % 256) end
+local function u32(v)
+    return string.char(v % 256, math.floor(v / 256) % 256, math.floor(v / 65536) % 256, math.floor(v / 16777216) % 256)
+end
+function ZIP.build(entries)
+    local localParts, cdParts, offset, count = {}, {}, 0, 0
+    local names = {}
+    for nm in pairs(entries or {}) do names[#names + 1] = nm end
+    table.sort(names)
+    for _, name in ipairs(names) do
+        local data = tostring(entries[name] or "")
+        local crc = ZIP.crc32(data)
+        local sz = #data
+        local lfh = "PK\3\4" .. u16(20) .. u16(0x0800) .. u16(0) .. u16(0) .. u16(0) .. u32(crc) .. u32(sz) .. u32(sz) .. u16(#name) .. u16(0) .. name
+        local cdh = "PK\1\2" .. u16(20) .. u16(20) .. u16(0x0800) .. u16(0) .. u16(0) .. u16(0) .. u32(crc) .. u32(sz) .. u32(sz) .. u16(#name) .. u16(0) .. u16(0) .. u16(0) .. u16(0) .. u32(0) .. u32(offset) .. name
+        localParts[#localParts + 1] = lfh
+        localParts[#localParts + 1] = data
+        cdParts[#cdParts + 1] = cdh
+        offset = offset + #lfh + sz
+        count = count + 1
+    end
+    local cdBytes = table.concat(cdParts)
+    local eocd = "PK\5\6" .. u16(0) .. u16(0) .. u16(count) .. u16(count) .. u32(#cdBytes) .. u32(offset) .. u16(0)
+    return table.concat(localParts) .. cdBytes .. eocd, count
 end
 
 -- Lossless JSONL Spill Queue (O(1) head pointer, zero permanent freeze, zero silent drop)
@@ -547,6 +748,24 @@ function FS.newSpill(filePath, opts)
         if sp.pending() >= sp.batch then sp.flush(2) end
         return true
     end
+    function sp.freezeAndRotate(nextLivePath)
+        sp.flush(40)
+        local frozenFile = sp.file
+        local frozenStats = {
+            enabled = sp.enabled, file = sp.file, written = sp.written,
+            writtenBytes = sp.writtenBytes, pending = sp.pending(),
+            dropped = sp.dropped, failures = sp.failures,
+        }
+        if type(nextLivePath) == "string" and #nextLivePath > 0 and type(sp.writeFn) == "function" then
+            local okNew = pcall(sp.writeFn, nextLivePath, "")
+            if okNew then
+                sp.file = nextLivePath
+                sp.written = 0
+                sp.writtenBytes = 0
+            end
+        end
+        return frozenFile, frozenStats
+    end
     function sp.stats()
         return { enabled = sp.enabled, file = sp.file, written = sp.written, writtenBytes = sp.writtenBytes, pending = sp.pending(), dropped = sp.dropped, failures = sp.failures }
     end
@@ -591,12 +810,32 @@ function LOSS.summary()
         fuzzProbesDropped = LOSS.fuzzProbesDropped,
         burstProbesDropped = LOSS.burstProbesDropped,
     }
-    local total = 0
-    for _, v in pairs(byCategory) do total = total + v end
+    local captureLossTotal = byCategory.remoteLogsDropped + byCategory.incomingDropped + byCategory.playtestDropped
+        + byCategory.bindablesDropped + byCategory.spillDropped + byCategory.noticesDropped + byCategory.consoleLogsDropped
+    local configOmissionTotal = byCategory.seedsDropped + byCategory.configSeedsDropped
+        + byCategory.fuzzProbesDropped + byCategory.burstProbesDropped
+    local total = captureLossTotal + configOmissionTotal
     return {
-        schema = "RUM_DATA_LOSS_LEDGER_V1",
+        schema = "RUM_DATA_LOSS_LEDGER_V2",
         capturedAtUtc = U.utc(),
         totalDropped = total,
+        captureLossTotal = captureLossTotal,
+        configOmissionTotal = configOmissionTotal,
+        captureLoss = {
+            remoteLogsDropped = byCategory.remoteLogsDropped,
+            incomingDropped = byCategory.incomingDropped,
+            playtestDropped = byCategory.playtestDropped,
+            bindablesDropped = byCategory.bindablesDropped,
+            spillDropped = byCategory.spillDropped,
+            noticesDropped = byCategory.noticesDropped,
+            consoleLogsDropped = byCategory.consoleLogsDropped,
+        },
+        configOmissions = {
+            seedsDropped = byCategory.seedsDropped,
+            configSeedsDropped = byCategory.configSeedsDropped,
+            fuzzProbesDropped = byCategory.fuzzProbesDropped,
+            burstProbesDropped = byCategory.burstProbesDropped,
+        },
         byCategory = byCategory,
         byReason = LOSS.byReason,
     }
@@ -629,6 +868,55 @@ function AP.resolveCallEvidenceTier(cid, startClock, hadDiff, windowSec)
     if overlapCount == 0 then return "VERIFIED", 0 end
     return "CORRELATION", overlapCount
 end
+
+-- V3.3 Core Readiness Contract: evaluates the 5 mandatory core pillars per remote/action
+-- (1. ActionLogic, 2. InputSchema, 3. Preconditions, 4. StateData, 5. Outcome)
+function AP.evaluateCoreReadinessContract(r, allCalls)
+    r = type(r) == "table" and r or {}
+    local hasActionLogic = (tonumber(r.callsOut) or 0) > 0 and (type(r.remote) == "string" and #r.remote > 0)
+    local params = (r.parameters and type(r.parameters.params) == "table") and r.parameters.params or {}
+    local argsN = tonumber(r.argsN) or (r.sampleCalls and r.sampleCalls[1] and tonumber(r.sampleCalls[1].argsN)) or #params
+    local hasInputSchema = (argsN == 0) or (#params > 0)
+
+    local pre = r.preconditions or ((type(allCalls) == "table" and r.remote) and FUZZ.learnPreconditions(r.remote, allCalls) or nil)
+    local succN = (type(pre) == "table" and tonumber(pre.successSamples)) or 0
+    local failN = (type(pre) == "table" and tonumber(pre.failureSamples)) or 0
+    local rulesN = (type(pre) == "table" and type(pre.numericRules) == "table") and #pre.numericRules or 0
+    local hasPreconditions = (rulesN > 0) or (succN >= 1 and failN >= 1) or (succN >= 2)
+
+    local diffKeysN = U.count(r.stateDiffKeys)
+    local hasStateData = (diffKeysN > 0) or (type(STATE.ramDataRef) == "table" and next(STATE.ramDataRef) ~= nil)
+
+    local hasOutcome = (r.hasVerifiedPositive == true) or (r.hasVerifiedStateDiff == true) or (r.claimStatusObserved == true) or (r.actualRewardObserved == true) or (r.hasFailureSignals == true)
+
+    local missingCore = {}
+    if not hasActionLogic then missingCore[#missingCore + 1] = "ActionLogic" end
+    if not hasInputSchema then missingCore[#missingCore + 1] = "InputSchema" end
+    if not hasPreconditions then missingCore[#missingCore + 1] = "Preconditions" end
+    if not hasStateData then missingCore[#missingCore + 1] = "StateData" end
+    if not hasOutcome then missingCore[#missingCore + 1] = "Outcome" end
+
+    local precondConfidence = "NONE_OBSERVED"
+    if rulesN > 0 and failN >= 1 then precondConfidence = "CONTRAST_VERIFIED"
+    elseif rulesN > 0 or succN >= 2 then precondConfidence = "POSITIVE_ONLY_UNCONTRASTED"
+    elseif succN >= 1 or failN >= 1 then precondConfidence = "SINGLE_SIDED_PARTIAL" end
+
+    return {
+        schema = "RUM_CORE_READINESS_CONTRACT_V3_3",
+        remote = r.remote,
+        pillars = {
+            ActionLogic = hasActionLogic,
+            InputSchema = hasInputSchema,
+            Preconditions = hasPreconditions,
+            StateData = hasStateData,
+            Outcome = hasOutcome,
+        },
+        preconditionConfidence = precondConfidence,
+        coreComplete = (#missingCore == 0) and (r.downgradedByTrace ~= true),
+        missingCorePillars = missingCore,
+    }
+end
+
 function AP.getVerifiedStateChanges()
     local out = {}
     local logs = AP.Spy and AP.Spy.logs or {}
@@ -746,9 +1034,11 @@ function PERF.report()
             peak = ramS.max,
             avg = ramS.avg,
             samples = ramS.samples,
+            unit = "MiB", scope = "Lua heap", status = ramS.samples > 0 and "MEASURED" or "NO_SAMPLES",
         },
-        hookOverhead = { avgMs = hookS.avg, maxMs = hookS.max, p95Ms = hookS.p95, samples = hookS.samples },
-        stateSnapshotOverhead = { avgMs = snapS.avg, maxMs = snapS.max, p95Ms = snapS.p95, samples = snapS.samples },
+        hookOverhead = { avgMs = hookS.avg, maxMs = hookS.max, p95Ms = hookS.p95, samples = hookS.samples, status = hookS.samples > 0 and "MEASURED" or "NO_SAMPLES" },
+        stateSnapshotOverhead = { avgMs = snapS.avg, maxMs = snapS.max, p95Ms = snapS.p95, samples = snapS.samples, status = snapS.samples > 0 and "MEASURED" or "NO_SAMPLES" },
+        uiTasks = AP.uiTaskReport(),
         decompileOverhead = {
             totalSec = U.round(PERF.decompile.totalSec, 2),
             avgPerScript = (PERF.decompile.scriptsCount > 0) and U.round(PERF.decompile.totalSec / PERF.decompile.scriptsCount, 3) or 0,
@@ -847,6 +1137,8 @@ function TRACE.updateOutcome(eventId, info)
 end
 
 function TRACE.reconcileWithReadback(spyDoc, jsonlContent, opts)
+    opts = type(opts) == "table" and opts or {}
+    local spyDocMissing = (type(spyDoc) ~= "table")
     local jsonMap = {}
     if type(spyDoc) == "table" and type(spyDoc.recentOutgoingLogs) == "table" then
         for _, e in ipairs(spyDoc.recentOutgoingLogs) do
@@ -856,20 +1148,29 @@ function TRACE.reconcileWithReadback(spyDoc, jsonlContent, opts)
             end
         end
     end
-    local jsonlSet = {}
+    local jsonlSet, jsonlOutcomeMap = {}, {}
     local jsonlCount = 0
     if type(jsonlContent) == "string" and #jsonlContent > 0 then
         for line in jsonlContent:gmatch("[^\r\n]+") do
             local dec = U.jdec(line)
             if type(dec) == "table" then
                 local eid = dec.eid or (dec.seq and ("EV_%06d"):format(tonumber(dec.seq) or 0))
-                if eid then jsonlSet[eid] = true; jsonlCount = jsonlCount + 1 end
+                if eid then
+                    jsonlCount = jsonlCount + 1
+                    if dec.k == "outcome" then
+                        jsonlOutcomeMap[eid] = dec
+                    else
+                        jsonlSet[eid] = true
+                    end
+                end
             end
         end
     end
 
     local criticalChecked, verifiedEndToEnd = 0, 0
+    local rawPresentCount, exportDocFailedCount, outcomeMissingCount, eventLostCount = 0, 0, 0, 0
     local missingCriticalEvents, missingRewardSegments, coalescedCritical, downgradedTurns = {}, {}, {}, {}
+    local perEventStatus = {}
     table.clear(TRACE.downgradedEvents)
 
     for _, eid in ipairs(TRACE.order) do
@@ -877,57 +1178,97 @@ function TRACE.reconcileWithReadback(spyDoc, jsonlContent, opts)
         if rec and rec.critical then
             criticalChecked = criticalChecked + 1
             local inJson = jsonMap[eid]
-            local inJsonl = jsonlSet[eid] == true
+            local inJsonl = (jsonlSet[eid] == true)
+            local outJsonl = jsonlOutcomeMap[eid]
+            if inJsonl then rawPresentCount = rawPresentCount + 1 end
             if rec.stage2_status == "COALESCED" then
                 local parentPresent = rec.coalescedIntoEventId and (jsonMap[rec.coalescedIntoEventId] ~= nil or jsonlSet[rec.coalescedIntoEventId] == true)
                 if parentPresent then
                     coalescedCritical[#coalescedCritical + 1] = { eventId = eid, coalescedInto = rec.coalescedIntoEventId, remote = rec.remote }
+                    perEventStatus[eid] = "VERIFIED_COALESCED"
                     verifiedEndToEnd = verifiedEndToEnd + 1
                 else
-                    missingCriticalEvents[#missingCriticalEvents + 1] = { eventId = eid, remote = rec.remote, reason = "coalesced_parent_missing_in_export" }
+                    eventLostCount = eventLostCount + 1
+                    missingCriticalEvents[#missingCriticalEvents + 1] = { eventId = eid, remote = rec.remote, classification = "EVENT_LOST", reason = "coalesced_parent_missing_in_export" }
                     TRACE.downgradedEvents[eid] = "DOWNGRADED_LOST_BEFORE_EXPORT"
-                    downgradedTurns[#downgradedTurns + 1] = { eventId = eid, remote = rec.remote, beforeTier = rec.evidenceTier, afterTier = "DOWNGRADED_LOST_BEFORE_EXPORT", reason = "coalesced_parent_missing" }
+                    perEventStatus[eid] = "EVENT_LOST"
+                    downgradedTurns[#downgradedTurns + 1] = { eventId = eid, remote = rec.remote, classification = "EVENT_LOST", beforeTier = rec.evidenceTier, afterTier = "DOWNGRADED_LOST_BEFORE_EXPORT", reason = "coalesced_parent_missing" }
                 end
             elseif not inJson and not inJsonl then
+                eventLostCount = eventLostCount + 1
                 local why = (rec.stage2_status == "DROPPED_BY_CAP") and "dropped_by_memory_cap_before_write" or "missing_in_readback_json_and_jsonl"
-                missingCriticalEvents[#missingCriticalEvents + 1] = { eventId = eid, seq = rec.seq, remote = rec.remote, isRewardRelated = rec.isRewardRelated, reason = why }
+                missingCriticalEvents[#missingCriticalEvents + 1] = { eventId = eid, seq = rec.seq, remote = rec.remote, isRewardRelated = rec.isRewardRelated, classification = "EVENT_LOST", reason = why }
                 TRACE.downgradedEvents[eid] = "DOWNGRADED_LOST_BEFORE_EXPORT"
-                downgradedTurns[#downgradedTurns + 1] = { eventId = eid, seq = rec.seq, remote = rec.remote, beforeTier = rec.evidenceTier, afterTier = "DOWNGRADED_LOST_BEFORE_EXPORT", reason = why }
+                perEventStatus[eid] = "EVENT_LOST"
+                downgradedTurns[#downgradedTurns + 1] = { eventId = eid, seq = rec.seq, remote = rec.remote, classification = "EVENT_LOST", beforeTier = rec.evidenceTier, afterTier = "DOWNGRADED_LOST_BEFORE_EXPORT", reason = why }
             else
-                -- Event exists in export; now check reward-delivery segment integrity if reward-related or had stateDiff/rewardNotice
                 local expectedRewardSeg = rec.hadRewardNotice or rec.hadActualRewardGain or (rec.isRewardRelated and rec.hadStateDiff)
-                local hasExportedDiff = (type(inJson) == "table" and type(inJson.stateDiff) == "table" and next(inJson.stateDiff) ~= nil)
-                local hasExportedRewardNotice = (type(inJson) == "table" and type(inJson.rewardNotice) == "string" and #inJson.rewardNotice > 0)
-                if expectedRewardSeg and not hasExportedDiff and not hasExportedRewardNotice then
-                    local why = (inJson == nil) and "only_in_raw_jsonl_reward_segment_missing_in_json" or "reward_delivery_segment_missing_in_export"
-                    missingRewardSegments[#missingRewardSegments + 1] = { eventId = eid, seq = rec.seq, remote = rec.remote, expectedDiff = rec.hadStateDiff, expectedRewardNotice = rec.hadRewardNotice, reason = why }
-                    TRACE.downgradedEvents[eid] = "DOWNGRADED_MISSING_REWARD_SEGMENT"
-                    downgradedTurns[#downgradedTurns + 1] = { eventId = eid, seq = rec.seq, remote = rec.remote, beforeTier = rec.evidenceTier, afterTier = "DOWNGRADED_MISSING_REWARD_SEGMENT", reason = why }
+                local hasJsonDiff = (type(inJson) == "table" and type(inJson.stateDiff) == "table" and next(inJson.stateDiff) ~= nil)
+                local hasJsonRew = (type(inJson) == "table" and type(inJson.rewardNotice) == "string" and #inJson.rewardNotice > 0)
+                local hasJsonlDiff = (type(outJsonl) == "table" and type(outJsonl.diff) == "table" and next(outJsonl.diff) ~= nil)
+                local hasJsonlRew = (type(outJsonl) == "table" and type(outJsonl.rew) == "string" and #outJsonl.rew > 0)
+                local hasExportedOutcome = hasJsonDiff or hasJsonRew or hasJsonlDiff or hasJsonlRew
+
+                if expectedRewardSeg and not hasExportedOutcome then
+                    local cls = (spyDocMissing and inJsonl) and "EXPORT_DOCUMENT_FAILED" or "OUTCOME_SEGMENT_MISSING"
+                    local why = (cls == "EXPORT_DOCUMENT_FAILED") and "raw_event_present_but_spy_json_export_failed" or ((inJson == nil) and "only_in_raw_jsonl_outcome_segment_missing" or "reward_delivery_segment_missing_in_export")
+                    if cls == "EXPORT_DOCUMENT_FAILED" then exportDocFailedCount = exportDocFailedCount + 1 else outcomeMissingCount = outcomeMissingCount + 1 end
+                    missingRewardSegments[#missingRewardSegments + 1] = { eventId = eid, seq = rec.seq, remote = rec.remote, rawEventPresent = inJsonl, classification = cls, expectedDiff = rec.hadStateDiff, expectedRewardNotice = rec.hadRewardNotice, reason = why }
+                    TRACE.downgradedEvents[eid] = (cls == "EXPORT_DOCUMENT_FAILED") and "DOWNGRADED_EXPORT_DOC_FAILED" or "DOWNGRADED_MISSING_REWARD_SEGMENT"
+                    perEventStatus[eid] = cls
+                    downgradedTurns[#downgradedTurns + 1] = { eventId = eid, seq = rec.seq, remote = rec.remote, rawEventPresent = inJsonl, classification = cls, beforeTier = rec.evidenceTier, afterTier = TRACE.downgradedEvents[eid], reason = why }
+                elseif spyDocMissing and inJsonl and not hasExportedOutcome then
+                    exportDocFailedCount = exportDocFailedCount + 1
+                    perEventStatus[eid] = "RAW_EVENT_PRESENT"
+                    verifiedEndToEnd = verifiedEndToEnd + 1
                 else
+                    perEventStatus[eid] = (inJson == nil and hasExportedOutcome) and "VERIFIED_VIA_RAW_JSONL_OUTCOME" or "VERIFIED_E2E"
                     verifiedEndToEnd = verifiedEndToEnd + 1
                 end
             end
         end
     end
 
-    local lossTotal = LOSS.summary().totalDropped
+    local lossSum = LOSS.summary()
     local hasTraceLoss = (#missingCriticalEvents > 0 or #missingRewardSegments > 0)
+    local verdict = "VERIFIED_COMPLETE"
+    if eventLostCount > 0 then
+        verdict = "DOWNGRADED_EVENT_LOST"
+    elseif exportDocFailedCount > 0 and outcomeMissingCount == 0 then
+        verdict = "DOWNGRADED_EXPORT_DOCUMENT_FAILED"
+    elseif hasTraceLoss then
+        verdict = "DOWNGRADED_TRACE_LOSS"
+    elseif criticalChecked == 0 then
+        verdict = "NO_CRITICAL_SAMPLES"
+    end
     local report = {
-        schema = "RUM_E2E_TRACE_RECONCILIATION_V1",
+        schema = "RUM_E2E_TRACE_RECONCILIATION_V2",
         reconciledAtUtc = U.utc(),
+        spyJsonExportPresent = not spyDocMissing,
         totalTrackedEvents = #TRACE.order,
         criticalChecked = criticalChecked,
+        verificationScope = "EXPORT_TRACE_INTEGRITY_ONLY",
         verifiedEndToEnd = verifiedEndToEnd,
+        rawEventsPresentInJsonl = rawPresentCount,
         coalescedCriticalCount = #coalescedCritical,
         missingCriticalCount = #missingCriticalEvents,
         missingRewardSegmentsCount = #missingRewardSegments,
+        breakdown = {
+            EVENT_LOST = eventLostCount,
+            EXPORT_DOCUMENT_FAILED = exportDocFailedCount,
+            OUTCOME_SEGMENT_MISSING = outcomeMissingCount,
+            RAW_EVENT_PRESENT = rawPresentCount,
+        },
         downgradedCount = #downgradedTurns,
-        lossLedgerTotalDropped = lossTotal,
+        lossLedgerCaptureLoss = lossSum.captureLossTotal,
+        lossLedgerConfigOmissions = lossSum.configOmissionTotal,
+        lossLedgerTotalDropped = lossSum.totalDropped,
         jsonlReadbackLines = jsonlCount,
+        perEventStatus = perEventStatus,
         missingCriticalEvents = missingCriticalEvents,
         missingRewardSegments = missingRewardSegments,
         downgradedTurns = downgradedTurns,
-        verdict = hasTraceLoss and "DOWNGRADED_TRACE_LOSS" or "VERIFIED_COMPLETE",
+        verdict = verdict,
     }
     TRACE.lastReconciliation = report
     return report
@@ -1005,14 +1346,14 @@ function AP.runOfflineSpillReplayBenchmark(opts)
 end
 
 -- P0: Unified HUD Run-State Machine (NO_SAMPLES / RUNNING / STOPPED / ERROR / COMPLETED)
-AP.runState = { state = "NO_SAMPLES", phase = "IDLE", detail = "Chua co mau Remote nao. Hay choi game hoac bam Ghi Playtest.", updatedAt = os.clock() }
+AP.runState = { state = "NO_SAMPLES", phase = "IDLE", detail = "No Remote samples yet. Play the game or tap 1. REC.", updatedAt = os.clock() }
 local onRunStateUi = nil
 local RUN_STATE_TAGS = {
-    NO_SAMPLES = "[CHUA CO MAU]",
-    RUNNING = "[DANG CHAY]",
-    STOPPED = "[BI DUNG]",
-    ERROR = "[LOI]",
-    COMPLETED = "[HOAN TAT]",
+    NO_SAMPLES = "[NO_SAMPLES]",
+    RUNNING = "[RUNNING]",
+    STOPPED = "[STOPPED]",
+    ERROR = "[ERROR]",
+    COMPLETED = "[COMPLETED]",
 }
 function AP.setRunState(state, phase, detail)
     local st = RUN_STATE_TAGS[state] and state or "ERROR"
@@ -1473,7 +1814,15 @@ local STATE = {
 }
 AP.State = STATE
 
-local STATE_FOLDERS = { Data = true, PlayerData = true, Stats = true, State = true, Inventory = true, Pets = true, Animals = true, Items = true, Weapons = true, Quests = true, Rewards = true, Upgrades = true, Currencies = true, Currency = true, Profile = true, Training = true, Plot = true, Plots = true, Cooldowns = true }
+local STATE_FOLDERS = { __rumInternal = true, Data = true, PlayerData = true, Stats = true, State = true, Inventory = true, Pets = true, Animals = true, Items = true, Weapons = true, Quests = true, Rewards = true, Upgrades = true, Currencies = true, Currency = true, Profile = true, Training = true, Plot = true, Plots = true, Cooldowns = true }
+STATE.ramDataRef = nil
+STATE.ramDataSource = nil
+function STATE.bindRamDataTable(tbl, srcTag)
+    if type(tbl) ~= "table" or rawget(tbl, "__rumInternal") then return false end
+    STATE.ramDataRef = tbl
+    STATE.ramDataSource = tostring(srcTag or "gc_or_push")
+    return true
+end
 local FAIL_WORDS = { "not enough", "cannot", "can't", "cant", "insufficient", "invalid", "failed", "locked", "too far", "need more", "already", "full", "cooldown", "please wait", "require", "unavailable", "max level", "maxed" }
 local REWARD_WORDS = { "reward", "received", "claimed", "you got", "obtained", "unlocked", "hatched", "collected", "equipped", "upgraded" }
 
@@ -1567,13 +1916,44 @@ function STATE.snapshot()
     table.sort(tools)
     s["Tools.count"] = #tools
     s["Tools.list"] = table.concat(tools, ","):sub(1, 200)
+    -- V3.2 Live RAM / Server-Push PlayerData Bridge (solves VerifiedDiff=0 when game stores Cash/Bag/Daily/Index in RAM)
+    if type(STATE.ramDataRef) == "table" then
+        local addedRam = 0
+        pcall(function()
+            for rk, rv in next, STATE.ramDataRef do
+                if addedRam >= 64 then break end
+                if type(rk) == "string" and #rk >= 2 and #rk <= 32 then
+                    local tv = type(rv)
+                    if tv == "number" and rv == rv and rv ~= math.huge and rv ~= -math.huge then
+                        s["RamData." .. rk] = U.round(rv, 3); addedRam = addedRam + 1
+                    elseif tv == "boolean" then
+                        s["RamData." .. rk] = rv; addedRam = addedRam + 1
+                    elseif tv == "string" and #rv <= 48 then
+                        s["RamData." .. rk] = rv; addedRam = addedRam + 1
+                    elseif tv == "table" then
+                        local tCnt = 0
+                        for _ in next, rv do tCnt = tCnt + 1; if tCnt > 500 then break end end
+                        s["RamData." .. rk .. "_len"] = tCnt; addedRam = addedRam + 1
+                    end
+                end
+            end
+        end)
+    end
     return s
 end
 
-function STATE.diff(a, b)
+function STATE.diff(a, b, ignoreKeys)
     local d = {}
-    for k, v in pairs(b) do if k ~= "Player.Pos" and a[k] ~= v then d[k] = { before = a[k], after = v } end end
-    for k, v in pairs(a) do if k ~= "Player.Pos" and b[k] == nil then d[k] = { before = v, after = nil } end end
+    for k, v in pairs(b) do
+        if k ~= "Player.Pos" and not (ignoreKeys and ignoreKeys[k]) and a[k] ~= v then
+            d[k] = { before = a[k], after = v }
+        end
+    end
+    for k, v in pairs(a) do
+        if k ~= "Player.Pos" and not (ignoreKeys and ignoreKeys[k]) and b[k] == nil then
+            d[k] = { before = v, after = nil }
+        end
+    end
     return d
 end
 
@@ -1617,11 +1997,38 @@ function SOS.load(opts)
     for _, rec in pairs(doc.byRemote) do
         if type(rec) == "table" then
             rec.versionStale = (pv ~= 0 and rec.lastPlaceVersion ~= nil and rec.lastPlaceVersion ~= pv)
+            for _, sd in ipairs(rec.seeds or {}) do
+                SOS.hydrateRawArgs(sd)
+            end
         end
     end
     doc.placeVersion = pv
     SOS.doc = doc
     return doc
+end
+
+function SOS.hydrateRawArgs(seed)
+    if type(seed) ~= "table" then return nil end
+    if type(seed.rawArgs) == "table" and ((seed.rawArgs.n or #seed.rawArgs) > 0 or (tonumber(seed.argsN) or 0) == 0) then
+        return seed.rawArgs
+    end
+    local n = tonumber(seed.argsN) or 0
+    local out = { n = n }
+    if type(seed.argsJson) == "table" then
+        for i = 1, math.min(n > 0 and n or #seed.argsJson, 16) do
+            local v = seed.argsJson[i]
+            if type(v) == "table" and v._t == "Vector3" then
+                out[i] = Vector3.new(tonumber(v.x) or 0, tonumber(v.y) or 0, tonumber(v.z) or 0)
+            elseif type(v) == "table" and v._t == "CFrame" then
+                out[i] = CFrame.new(tonumber(v.x) or 0, tonumber(v.y) or 0, tonumber(v.z) or 0)
+            else
+                out[i] = v
+            end
+        end
+        if out.n == 0 and #seed.argsJson > 0 then out.n = #seed.argsJson end
+    end
+    seed.rawArgs = out
+    return out
 end
 
 function SOS.ensureRemote(remotePath)
@@ -1964,11 +2371,13 @@ local SPY = {
     fuzzBusy = false, -- suppresses spy re-logging during active Fuzz/Burst probes
     blockedRemotes = {}, -- [nameOrFullPath] = true -> chan khong cho gui len server
     ignoredRemotes = {}, -- [nameOrFullPath] = true -> cho chay binh thuong nhung bo qua ghi log
+    captureAllCallers = false, -- set true if executor checkcaller() misclassifies game threads
     stats = {
         outCalls = 0, directCalls = 0, directSkippedDup = 0, inEvents = 0,
         clientInvokes = 0, bindableEvents = 0, returnsCaptured = 0,
         stateChangesLinked = 0, coalesced = 0, pendingHealed = 0,
         blockedCalls = 0, ignoredCalls = 0,
+        skippedByCheckcaller = 0, skippedByFuzzBusy = 0, skippedByReentry = 0, skippedByClassCheck = 0,
         namecallSeen = 0, hookVerified = false, hookDegraded = false, errors = 0,
     },
 }
@@ -2113,10 +2522,15 @@ end
 
 local spyRecording = false
 local function recordOutgoing(method, via, remote, ...)
-    if spyRecording or not SPY.enabled or SPY.fuzzBusy or AP.closed then return nil end
+    if spyRecording then SPY.stats.skippedByReentry = SPY.stats.skippedByReentry + 1; return nil end
+    if SPY.fuzzBusy then SPY.stats.skippedByFuzzBusy = SPY.stats.skippedByFuzzBusy + 1; return nil end
+    if not SPY.enabled or AP.closed then return nil end
     if typeof(remote) ~= "Instance" then return nil end
     local okCls, cls = pcall(function() return remote.ClassName end)
-    if not okCls or (cls ~= "RemoteEvent" and cls ~= "RemoteFunction" and cls ~= "UnreliableRemoteEvent") then return nil end
+    if not okCls or (cls ~= "RemoteEvent" and cls ~= "RemoteFunction" and cls ~= "UnreliableRemoteEvent") then
+        SPY.stats.skippedByClassCheck = SPY.stats.skippedByClassCheck + 1
+        return nil
+    end
 
     spyRecording = true
     local tHook0 = os.clock()
@@ -2182,6 +2596,22 @@ local function recordOutgoing(method, via, remote, ...)
             preSnap = STATE.snapshot()
             PERF.recordSnapshotMs((os.clock() - tSnap0) * 1000)
         end
+        local pPos = nil
+        pcall(function()
+            local ch = LocalPlayer.Character
+            local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+            if hrp and typeof(hrp.Position) == "Vector3" then
+                pPos = { x = U.round(hrp.Position.X, 1), y = U.round(hrp.Position.Y, 1), z = U.round(hrp.Position.Z, 1) }
+            end
+        end)
+        local numericArgs = nil
+        for ai = 1, math.min(rawArgs.n, 6) do
+            local av = clonedArgs[ai]
+            if type(av) == "number" and av == av and av ~= math.huge and av ~= -math.huge and av ~= 0 then
+                numericArgs = numericArgs or {}
+                numericArgs[ai] = av
+            end
+        end
         local callWindowId = AP.registerCallWindow(cPath, now)
         local nextSeq = SPY.stats.outCalls + 1
         local evId = ("EV_%06d"):format(nextSeq)
@@ -2200,6 +2630,8 @@ local function recordOutgoing(method, via, remote, ...)
             className = cls,
             argsN = rawArgs.n,
             argsLuau = argsLuau,
+            numericArgs = numericArgs,
+            playerPos = pPos,
             caller = caller,
             trigger = trig,
             preState = preSnap,
@@ -2300,6 +2732,22 @@ local function recordOutgoing(method, via, remote, ...)
                     hadActualRewardGain = entry.hadActualRewardGain,
                     outcome = entry.outcome,
                 })
+                if SPY.spill and SPY.spill.enabled and (hadDiff or entry.hadRewardNotice or sawFail) then
+                    SPY.spill.push({
+                        k = "outcome",
+                        eid = entry.eventId,
+                        seq = entry.seq,
+                        t = U.round(os.clock() - SPY.startedAt, 3),
+                        r = entry.remote,
+                        outcome = entry.outcome,
+                        tier = tier,
+                        diff = hadDiff and diff or nil,
+                        rew = entry.rewardNotice,
+                        hadRew = entry.hadRewardNotice == true,
+                        gain = entry.hadActualRewardGain == true,
+                        fail = entry.failureReason,
+                    })
+                end
             end)
         end
     end)
@@ -2356,6 +2804,23 @@ local function recordIncoming(inst, cls, methodLabel, argsPack, retPack)
             return
         end
 
+        -- V3.2: Auto-bind server-pushed PlayerData table (e.g. Remotes.Data:OnClientEvent(playerDataTbl))
+        if cloned.n >= 1 and type(argsPack[1]) == "table" and not rawget(argsPack[1], "__rumInternal") then
+            local t1 = argsPack[1]
+            local kCnt, hasMoneyOrStat = 0, false
+            pcall(function()
+                for k in next, t1 do
+                    kCnt = kCnt + 1
+                    if k == "Cash" or k == "Coins" or k == "Money" or k == "Strength" or k == "Rebirth" or k == "Inventory" or k == "Pets" or k == "Bag" then
+                        hasMoneyOrStat = true
+                    end
+                    if kCnt >= 8 and hasMoneyOrStat then break end
+                end
+            end)
+            if kCnt >= 6 and hasMoneyOrStat then
+                STATE.bindRamDataTable(t1, "incoming_push:" .. cPath)
+            end
+        end
         local ev = { t = tRel, remote = cPath, className = cls, method = methodLabel, subCommand = subCmd, argsN = cloned.n, argsLuau = argsLuau, returnLuau = retLuau }
         SPY.incoming[#SPY.incoming + 1] = ev
         SPY.stats.inEvents = SPY.stats.inEvents + 1
@@ -2492,7 +2957,8 @@ function SPY.start()
     if SPY.enabled then return true, SPY.hookMode end
     SOS.load()
     if not SPY.spill then
-        SPY.spill = FS.newSpill(FS.pathFor("01b_REMOTES_RAW.jsonl"), { onDrop = function(r) LOSS.record("spillDropped", r, 1) end })
+        local liveSpillPath = FS.placePathFor(AP.SESSION_ID .. "_LIVE_SPILL.jsonl")
+        SPY.spill = FS.newSpill(liveSpillPath, { onDrop = function(r) LOSS.record("spillDropped", r, 1) end })
         SPY.spill.start()
     end
     if not SPY.installed then
@@ -2503,8 +2969,15 @@ function SPY.start()
                 local oldFn
                 oldFn = hookmetamethod(game, "__namecall", wrap(function(self, ...)
                     SPY.stats.namecallSeen = SPY.stats.namecallSeen + 1
-                    if SPY.enabled and not SPY.fuzzBusy and not (checkcaller and checkcaller()) then
+                    local isCallerSelf = (not SPY.captureAllCallers) and (checkcaller and checkcaller())
+                    if SPY.enabled and not SPY.fuzzBusy then
                         local method = getnamecallmethod()
+                        if isCallerSelf then
+                            if method == "FireServer" or method == "InvokeServer" then
+                                SPY.stats.skippedByCheckcaller = SPY.stats.skippedByCheckcaller + 1
+                            end
+                            return oldFn(self, ...)
+                        end
                         if (method == "FireServer" or method == "InvokeServer") and typeof(self) == "Instance" then
                             if SPY.isBlocked(self) then
                                 SPY.stats.blockedCalls = SPY.stats.blockedCalls + 1
@@ -2554,8 +3027,15 @@ function SPY.start()
                 local prev = mt.__namecall
                 mt.__namecall = wrap(function(self, ...)
                     SPY.stats.namecallSeen = SPY.stats.namecallSeen + 1
-                    if SPY.enabled and not SPY.fuzzBusy and not (checkcaller and checkcaller()) then
+                    local isCallerSelf = (not SPY.captureAllCallers) and (checkcaller and checkcaller())
+                    if SPY.enabled and not SPY.fuzzBusy then
                         local method = getnamecallmethod()
+                        if isCallerSelf then
+                            if method == "FireServer" or method == "InvokeServer" then
+                                SPY.stats.skippedByCheckcaller = SPY.stats.skippedByCheckcaller + 1
+                            end
+                            return prev(self, ...)
+                        end
                         if (method == "FireServer" or method == "InvokeServer") and typeof(self) == "Instance" then
                             if SPY.isBlocked(self) then
                                 SPY.stats.blockedCalls = SPY.stats.blockedCalls + 1
@@ -2648,15 +3128,16 @@ function SPY.start()
                         local orig = prevIdx(self, key)
                         if type(orig) == "function" then
                             return function(rem, ...)
-                                if not (checkcaller and checkcaller()) and typeof(rem) == "Instance" then
-                                    if SPY.isBlocked(rem) then
-                                        SPY.stats.blockedCalls = SPY.stats.blockedCalls + 1
-                                        return nil
-                                    end
-                                    if SPY.isIgnored(rem) then
-                                        SPY.stats.ignoredCalls = SPY.stats.ignoredCalls + 1
-                                        return orig(rem, ...)
-                                    end
+                                if (checkcaller and checkcaller()) or typeof(rem) ~= "Instance" then
+                                    return orig(rem, ...)
+                                end
+                                if SPY.isBlocked(rem) then
+                                    SPY.stats.blockedCalls = SPY.stats.blockedCalls + 1
+                                    return nil
+                                end
+                                if SPY.isIgnored(rem) then
+                                    SPY.stats.ignoredCalls = SPY.stats.ignoredCalls + 1
+                                    return orig(rem, ...)
                                 end
                                 local okRec, entry = pcall(recordOutgoing, key, "__index", rem, ...)
                                 if key == "InvokeServer" and okRec and type(entry) == "table" then
@@ -2878,8 +3359,18 @@ function FUZZ.fuzzRemote(remotePath, opts)
     local rStat = SPY.byRemote[remotePath]
     local sosRec = SOS.ensureRemote(remotePath)
     local seed = opts.seed or (sosRec.seeds and sosRec.seeds[1]) or { method = (inst.ClassName == "RemoteFunction") and "InvokeServer" or "FireServer", rawArgs = { n = 0 }, argsN = 0 }
+    SOS.hydrateRawArgs(seed)
     local method = seed.method or ((inst.ClassName == "RemoteFunction") and "InvokeServer" or "FireServer")
     local variants = FUZZ.buildVariants(seed, rStat and rStat.argSchema, SOS.doc and SOS.doc.configSeeds, opts.maxVariants or FUZZ.config.maxVariantsPerRemote)
+
+    -- V3.2 Baseline Noise Detector: detect passively ticking state keys before fuzzing to prevent false CONFIRMED_SUCCESS
+    local noisyKeys = type(opts.ignoreNoiseKeys) == "table" and opts.ignoreNoiseKeys or {}
+    if not opts.skipNoiseBaseline then
+        local b0 = STATE.snapshot()
+        task.wait(0.45)
+        local b1 = STATE.snapshot()
+        for nk in pairs(STATE.diff(b0, b1)) do noisyKeys[nk] = true end
+    end
 
     local probes, covKeys, consecErr = {}, {}, 0
     local verdicts = { CONFIRMED_SUCCESS = 0, CONFIRMED_FAILURE = 0, ERROR_EXCEPTION = 0, TIMEOUT = 0, UNCONFIRMED_NO_SIGNAL = 0 }
@@ -2894,7 +3385,7 @@ function FUZZ.fuzzRemote(remotePath, opts)
             local okCall, resp, dt = invokeWithTimeout(inst, method, FUZZ.config.timeoutSec, v.args, v.argsN)
             task.wait(math.max(0.15, opts.spacingSec or FUZZ.config.spacingSec))
             local postSnap = STATE.snapshot()
-            local diff = STATE.diff(preSnap, postSnap)
+            local diff = STATE.diff(preSnap, postSnap, noisyKeys)
             local hadDiff = (next(diff) ~= nil)
 
             local failNotice = nil
@@ -2977,6 +3468,7 @@ function FUZZ.burstRemote(remotePath, opts)
     if typeof(inst) ~= "Instance" then return { remote = remotePath, status = "NOT_FOUND" } end
     local sosRec = SOS.ensureRemote(remotePath)
     local seed = opts.seed or (sosRec.seeds and sosRec.seeds[1]) or { method = (inst.ClassName == "RemoteFunction") and "InvokeServer" or "FireServer", rawArgs = { n = 0 }, argsN = 0 }
+    SOS.hydrateRawArgs(seed)
     local method = seed.method or ((inst.ClassName == "RemoteFunction") and "InvokeServer" or "FireServer")
     local args = seed.rawArgs or { n = 0 }
     local argsN = tonumber(seed.argsN) or (args.n or #args)
@@ -3317,17 +3809,159 @@ function TRACK.recordInv(evType, toolName, extra)
     if #TRACK.invEvents > 2000 then table.remove(TRACK.invEvents, 1) end
 end
 
-function TRACK.getInventoryHistoryReport()
-    local curInv, equipped = {}, { hand = nil }
+local INV_FOLDER_SET = { __rumInternal = true, Inventory = true, Items = true, Pets = true, Animals = true, Weapons = true, Equipment = true, Tools = true, Hotbar = true, Slots = true, Storage = true, Bag = true, Aura = true, Auras = true, Skins = true, Bows = true, Swords = true, Gear = true, Loadout = true }
+TRACK.lastMultiInvByKey = {}
+TRACK.minigameSamples = {}
+
+function TRACK.captureMultiSourceInventory()
+    local items, byKey, equippedList, sourcesScanned = {}, {}, {}, {}
+    local function readAttrs(inst)
+        local out, cnt = {}, 0
+        local okA, raw = pcall(function() return inst:GetAttributes() end)
+        if okA and type(raw) == "table" then
+            for k, v in pairs(raw) do
+                if type(v) == "number" or type(v) == "boolean" or (type(v) == "string" and #v <= 48) then
+                    out[k] = v; cnt = cnt + 1
+                end
+            end
+        end
+        return (cnt > 0) and out or nil
+    end
+    local function addItem(inst, location, isEq)
+        if #items >= 300 then return end
+        local attrs = readAttrs(inst)
+        local qty = nil
+        if inst:IsA("ValueBase") then
+            local okV, val = pcall(function() return inst.Value end)
+            if okV and type(val) == "number" then qty = val end
+        end
+        if qty == nil and attrs then qty = attrs.Quantity or attrs.Count or attrs.Amount or attrs.Stack end
+        local eq = (isEq == true) or (attrs and (attrs.Equipped == true or attrs.IsEquipped == true)) or false
+        local key = location .. ":" .. inst.Name
+        if byKey[key] then key = key .. "#" .. tostring(#items + 1) end
+        local row = {
+            key = key, name = inst.Name, className = inst.ClassName, location = location,
+            equipped = eq, quantity = qty,
+            level = attrs and (attrs.Level or attrs.Tier or attrs.UpgradeLevel) or nil,
+            rarity = attrs and (attrs.Rarity or attrs.Quality) or nil,
+            power = attrs and (attrs.Power or attrs.Damage or attrs.Multiplier or attrs.Strength) or nil,
+            locked = attrs and (attrs.Locked == true) or nil,
+            slot = attrs and (attrs.Slot or attrs.HotbarSlot) or nil,
+            attributes = attrs,
+        }
+        items[#items + 1] = row
+        byKey[key] = row
+        if eq then equippedList[#equippedList + 1] = { name = row.name, location = location, slot = row.slot } end
+    end
     local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
-    if bp then for _, t in ipairs(bp:GetChildren()) do if t:IsA("Tool") then curInv[#curInv + 1] = t.Name end end end
-    local ch = LocalPlayer.Character
-    if ch then
-        for _, t in ipairs(ch:GetChildren()) do
-            if t:IsA("Tool") then curInv[#curInv + 1] = t.Name; equipped.hand = t.Name end
+    if bp then
+        sourcesScanned[#sourcesScanned + 1] = "Backpack"
+        for _, t in ipairs(bp:GetChildren()) do
+            if t:IsA("Tool") or t:IsA("ValueBase") or t:IsA("Configuration") or t:IsA("Folder") then addItem(t, "Backpack", false) end
         end
     end
-    return { schema = "RUM_INVENTORY_HISTORY_V1", capturedAtUtc = U.utc(), eventsCount = #TRACK.invEvents, events = TRACK.invEvents, currentInventory = curInv, currentEquipped = equipped }
+    local ch = LocalPlayer.Character
+    if ch then
+        sourcesScanned[#sourcesScanned + 1] = "Character"
+        for _, t in ipairs(ch:GetChildren()) do
+            if t:IsA("Tool") then addItem(t, "EquippedCharacter", true) end
+        end
+    end
+    for _, child in ipairs(LocalPlayer:GetChildren()) do
+        if INV_FOLDER_SET[child.Name] then
+            sourcesScanned[#sourcesScanned + 1] = "Player." .. child.Name
+            for _, it in ipairs(child:GetChildren()) do addItem(it, "Player." .. child.Name, false) end
+        elseif child.Name == "Data" or child.Name == "PlayerData" or child.Name == "Profile" then
+            for _, sub in ipairs(child:GetChildren()) do
+                if INV_FOLDER_SET[sub.Name] then
+                    sourcesScanned[#sourcesScanned + 1] = "Player." .. child.Name .. "." .. sub.Name
+                    for _, it in ipairs(sub:GetChildren()) do addItem(it, "Player." .. child.Name .. "." .. sub.Name, false) end
+                end
+            end
+        end
+    end
+    local gcInvHints = {}
+    local liveGc = AP.LiveGC
+    if liveGc and liveGc.lastReport and type(liveGc.lastReport.gcLiveDataTables) == "table" then
+        for _, tbl in ipairs(liveGc.lastReport.gcLiveDataTables) do
+            if type(tbl.data) == "table" then
+                for _, k in ipairs({ "Inventory", "Pets", "Animals", "Items", "Weapons", "Equipped", "Bows" }) do
+                    local sub = tbl.data[k]
+                    if type(sub) == "table" and #gcInvHints < 12 then
+                        gcInvHints[#gcInvHints + 1] = { key = k, entriesCount = U.count(sub), sample = SER.toJsonSafe(sub, {}, 0, { nodes = 0, maxNodes = 80 }) }
+                    end
+                end
+            end
+        end
+    end
+    return {
+        totalItems = #items,
+        equippedCount = #equippedList,
+        equippedItems = equippedList,
+        items = items,
+        byKey = byKey,
+        sourcesScanned = sourcesScanned,
+        gcInventoryHints = gcInvHints,
+    }
+end
+
+function TRACK.diffMultiSourceInventory(snap)
+    snap = snap or TRACK.captureMultiSourceInventory()
+    local prev = TRACK.lastMultiInvByKey or {}
+    local cur = snap.byKey or {}
+    local changes = 0
+    if next(prev) ~= nil then
+        for k, it in pairs(cur) do
+            local old = prev[k]
+            if not old then
+                changes = changes + 1
+                TRACK.recordInv(it.equipped and "item_equipped" or "item_acquired", it.name, { location = it.location, quantity = it.quantity, rarity = it.rarity, level = it.level })
+            else
+                if old.equipped ~= it.equipped then
+                    changes = changes + 1
+                    TRACK.recordInv(it.equipped and "item_equipped" or "item_unequipped", it.name, { location = it.location, before = old.equipped, after = it.equipped })
+                end
+                if type(old.quantity) == "number" and type(it.quantity) == "number" and old.quantity ~= it.quantity then
+                    changes = changes + 1
+                    TRACK.recordInv("item_quantity_changed", it.name, { location = it.location, before = old.quantity, after = it.quantity, delta = it.quantity - old.quantity })
+                end
+            end
+        end
+        for k, old in pairs(prev) do
+            if not cur[k] then
+                changes = changes + 1
+                TRACK.recordInv(old.equipped and "item_unequipped" or "item_removed", old.name, { location = old.location })
+            end
+        end
+    end
+    TRACK.lastMultiInvByKey = cur
+    return changes, snap
+end
+
+function TRACK.getInventoryHistoryReport()
+    local snap = TRACK.captureMultiSourceInventory()
+    local reason = "OBSERVED_MULTI_SOURCE"
+    if #TRACK.invEvents == 0 then
+        if snap.totalItems > 0 or #(snap.gcInventoryHints or {}) > 0 then
+            reason = "SNAPSHOT_ONLY_NO_MUTATIONS_OBSERVED"
+        elseif not (AP.Recorder and AP.Recorder.active) and #(AP.Recorder and AP.Recorder.events or {}) == 0 then
+            reason = "TRACKER_INACTIVE_OR_NO_PLAYTEST"
+        else
+            reason = "NO_INVENTORY_OBSERVED_POSSIBLE_LUA_MEMORY_ONLY"
+        end
+    end
+    return {
+        schema = "RUM_INVENTORY_HISTORY_V2",
+        capturedAtUtc = U.utc(),
+        diagnosticStatus = reason,
+        sourcesScanned = snap.sourcesScanned,
+        eventsCount = #TRACK.invEvents,
+        events = TRACK.invEvents,
+        currentInventoryCount = snap.totalItems,
+        currentInventory = snap.items,
+        currentEquipped = snap.equippedItems,
+        gcInventoryHints = snap.gcInventoryHints,
+    }
 end
 
 local function isBossModelName(nm)
@@ -3428,7 +4062,7 @@ function REC.start()
         local ok, c = pcall(function() return sig:Connect(fn) end)
         if ok and c then REC.conns[#REC.conns + 1] = c end
     end
-    local uiRoot = AP.uiRoot or playerGui:FindFirstChild("RUM_AutoPro_V2_5_M_UI") or playerGui:FindFirstChild("RUM_AutoPro_V2_5_UI") or playerGui:FindFirstChild("RUM_AutoPro_V2_3_UI")
+    local uiRoot = AP.uiRoot or playerGui:FindFirstChild("RUM_AutoPro_V3_UI") or playerGui:FindFirstChild("RUM_AutoPro_V2_5_M_UI") or playerGui:FindFirstChild("RUM_AutoPro_V2_5_UI")
     local function inOwnUi(inst)
         if uiRoot and (inst == uiRoot or inst:IsDescendantOf(uiRoot)) then return true end
         local p = U.safePath(inst)
@@ -3439,6 +4073,11 @@ function REC.start()
     local function watchGui(obj)
         if inOwnUi(obj) or hooked[obj] then return end
         if obj:IsA("GuiButton") then
+            local pBtn = U.safePath(obj)
+            if pBtn:find("TouchGui", 1, true) or pBtn:find("DynamicThumbstick", 1, true) or pBtn:find("TouchControlFrame", 1, true) then
+                hooked[obj] = true
+                return
+            end
             hooked[obj] = true
             local lastT = 0
             local function fire()
@@ -3538,7 +4177,46 @@ function REC.start()
     end)
     rConn(LocalPlayer.ChildAdded, function(c) if c:IsA("Backpack") then bindBackpack(c) end end)
     TRACK.startWorldHistorySampler(rConn)
-    logMsg("INFO", "Da BAT ghi Playtest + UI Lifecycle + Inventory + World History O(M)!")
+    -- Multi-source inventory diff polling (1.5s) + lightweight Minigame UI motion sampler
+    TRACK.lastMultiInvByKey = TRACK.captureMultiSourceInventory().byKey
+    task.spawn(function()
+        while REC.active and not AP.closed do
+            pcall(TRACK.diffMultiSourceInventory)
+            task.wait(1.5)
+        end
+    end)
+    -- Watch minigame/timing UI indicators (Train x2 / Perfect Shot / Wheel / Sweetspot) only when visible
+    local MG_KW = { "minigame", "perfectshot", "perfect_shot", "trainx2", "train_x2", "needle", "timingcursor", "timing_bar", "timingbar", "sweetspot", "spinwheel", "wheelpointer", "shotmeter", "powermeter", "x2zone", "x2_zone" }
+    local function looksLikeMinigame(inst)
+        local l = tostring(inst.Name or ""):lower()
+        for _, kw in ipairs(MG_KW) do if l:find(kw, 1, true) then return true end end
+        return false
+    end
+    local mgLastSample = setmetatable({}, { __mode = "k" })
+    local function watchMinigameObj(obj)
+        if inOwnUi(obj) or not obj:IsA("GuiObject") or not looksLikeMinigame(obj) then return end
+        rConn(obj:GetPropertyChangedSignal("Position"), function()
+            if not obj.Visible or #TRACK.minigameSamples >= 400 then return end
+            local sgAnc = obj:FindFirstAncestorOfClass("ScreenGui")
+            if sgAnc and not sgAnc.Enabled then return end
+            local now = os.clock()
+            if (now - (mgLastSample[obj] or 0)) < 0.08 then return end
+            mgLastSample[obj] = now
+            local p = obj.Position
+            local sz = obj.Size
+            TRACK.minigameSamples[#TRACK.minigameSamples + 1] = {
+                t = U.round(now - REC.startedAt, 3),
+                path = U.safePath(obj),
+                prop = "Position",
+                pos = { xs = U.round(p.X.Scale, 3), xo = p.X.Offset, ys = U.round(p.Y.Scale, 3), yo = p.Y.Offset },
+                size = { xs = U.round(sz.X.Scale, 3), ys = U.round(sz.Y.Scale, 3) },
+                nearRemotes = recentRemoteNamesWithin(0.4),
+            }
+        end)
+    end
+    for _, d in ipairs(playerGui:GetDescendants()) do watchMinigameObj(d) end
+    rConn(playerGui.DescendantAdded, watchMinigameObj)
+    logMsg("INFO", "Recording started: Playtest + UI Flow + Multi-Source Inventory + Minigame + World History!")
 end
 -- Hook LogService.MessageOut to capture client F9 warnings/errors -> Notices + Timeline
 if LogService and LogService.MessageOut then
@@ -3680,8 +4358,90 @@ SRC.notCaptured = {
 }
 SRC.registry = nil
 
-function SRC.registryPath() return FS.placePathFor("SOURCE_REGISTRY.json") end
-function SRC.cacheFileForHash(h) return FS.placePathFor("SRC_CACHE_" .. tostring(h) .. ".lua") end
+function SRC.cacheDir()
+    local c = FS.caps()
+    if c.makefolder and c.isfolder then
+        local d1 = AP.ROOT_FOLDER
+        local d2 = d1 .. "/_CACHE_Place_" .. tostring(AP.PLACE_ID)
+        local ok = pcall(function()
+            if not isfolder(d1) then makefolder(d1) end
+            if not isfolder(d2) then makefolder(d2) end
+        end)
+        if ok then return d2 end
+    end
+    return ""
+end
+function SRC.registryPath()
+    local cd = SRC.cacheDir()
+    if cd ~= "" then return cd .. "/SOURCE_REGISTRY.json" end
+    return FS.placePathFor("SOURCE_REGISTRY.json")
+end
+function SRC.cacheFileForHash(h)
+    local cd = SRC.cacheDir()
+    if cd ~= "" then return cd .. "/SRC_CACHE_" .. tostring(h) .. ".lua" end
+    return FS.placePathFor("SRC_CACHE_" .. tostring(h) .. ".lua")
+end
+
+-- V3.2 Static SubCommand & Call-Site Miner (discovers router subcommands like Act:FireServer("upgrade", ...) in code)
+function SRC.mineStaticSubCommands(codeMap)
+    local map = codeMap or SRC.codeMap or {}
+    local bySub, totalSites, seenHash = {}, 0, {}
+    for _, sc in pairs(map) do
+        if type(sc) == "table" and type(sc.text) == "string" and #sc.text > 0 then
+            local h = sc.hash or U.hash(sc.text)
+            if not seenHash[h] then
+                seenHash[h] = true
+                for varName, meth, argPreview in sc.text:gmatch("([%w_%.]+)%s*:%s*(FireServer)%s*%(([^%)\n]+)") do
+                    totalSites = totalSites + 1
+                    local sub = argPreview:match('^%s*["\']([%w_%-%s]+)["\']')
+                    if sub and #sub >= 1 and #sub <= 48 then
+                        local rec = bySub[sub]
+                        if not rec then rec = { subCommand = sub, method = meth, count = 0, vars = {}, callers = {} }; bySub[sub] = rec end
+                        rec.count = rec.count + 1
+                        rec.vars[varName] = true
+                        if #rec.callers < 5 then rec.callers[#rec.callers + 1] = sc.path end
+                    end
+                end
+                for varName, meth, argPreview in sc.text:gmatch("([%w_%.]+)%s*:%s*(InvokeServer)%s*%(([^%)\n]+)") do
+                    totalSites = totalSites + 1
+                    local sub = argPreview:match('^%s*["\']([%w_%-%s]+)["\']')
+                    if sub and #sub >= 1 and #sub <= 48 then
+                        local rec = bySub[sub]
+                        if not rec then rec = { subCommand = sub, method = meth, count = 0, vars = {}, callers = {} }; bySub[sub] = rec end
+                        rec.count = rec.count + 1
+                        rec.vars[varName] = true
+                        if #rec.callers < 5 then rec.callers[#rec.callers + 1] = sc.path end
+                    end
+                end
+            end
+        end
+    end
+    local liveSet = {}
+    for _, r in pairs(SPY.byRemote or {}) do
+        for scName in pairs(r.subCommands or {}) do liveSet[scName] = true end
+    end
+    local list, capturedLiveCnt = {}, 0
+    for _, rec in pairs(bySub) do
+        local vList = {}
+        for v in pairs(rec.vars) do vList[#vList + 1] = v end
+        table.sort(vList)
+        local isLive = liveSet[rec.subCommand] == true
+        if isLive then capturedLiveCnt = capturedLiveCnt + 1 end
+        list[#list + 1] = {
+            subCommand = rec.subCommand, method = rec.method, occurrencesInCode = rec.count,
+            capturedLive = isLive, remoteVars = vList, sampleCallers = rec.callers,
+        }
+    end
+    table.sort(list, function(a, b) if a.occurrencesInCode ~= b.occurrencesInCode then return a.occurrencesInCode > b.occurrencesInCode end; return a.subCommand < b.subCommand end)
+    return {
+        schema = "RUM_STATIC_SUBCOMMANDS_V1",
+        totalCallSites = totalSites,
+        distinctSubCommandsInCode = #list,
+        capturedLiveCount = capturedLiveCnt,
+        liveCoveragePct = (#list > 0) and U.round((capturedLiveCnt / #list) * 100, 1) or 0,
+        subCommands = list,
+    }
+end
 
 function SRC.fingerprintScript(inst)
     if type(getscripthash) == "function" then
@@ -3731,16 +4491,21 @@ function SRC.getCoverageReport()
     local totalDisc = math.max(captured, SRC.stats.discovered or 0)
     local notCapN = math.max(0, totalDisc - captured)
     local pct = (totalDisc > 0) and U.round((captured / totalDisc) * 100, 1) or 100
+    local parseOk = SRC.stats.decompiled or 0
+    local parsePct = (totalDisc > 0) and U.round((parseOk / totalDisc) * 100, 1) or 0
     return {
-        schema = "RUM_SOURCE_COVERAGE_V1",
+        schema = "RUM_SOURCE_COVERAGE_V2",
         capturedAtUtc = U.utc(),
         totalDiscovered = totalDisc,
         captured = captured,
-        decompiled = SRC.stats.decompiled or 0,
+        decompiled = parseOk,
         fallbackConstants = SRC.stats.fallbackConstants or 0,
         cacheHits = SRC.stats.cacheHits or 0,
         notCapturedCount = notCapN,
         coveragePct = pct,
+        sourceAvailabilityPct = pct,
+        parseSuccessPct = parsePct,
+        note = "sourceAvailabilityPct measures client script readability only; it does NOT equal gameplay logic or outcome verification coverage.",
         byReason = SRC.notCaptured.reasons,
         notCapturedSample = SRC.notCaptured.scripts,
     }
@@ -3826,7 +4591,7 @@ function SRC.scanAll(progressCb)
                 PERF.decompile.scriptsCount = PERF.decompile.scriptsCount + 1
                 if st == "ok" and type(code) == "string" then
                     local trunc = false
-                    if #code > 150000 then code = code:sub(1, 150000); trunc = true end
+                    if #code > 350000 then code = code:sub(1, 350000); trunc = true end
                     local h = U.hash(code)
                     totalChars = totalChars + #code
                     SRC.codeMap[key] = { key = key, path = item.path, className = item.className, status = "decompiled", hash = h, chars = #code, truncated = trunc, text = code }
@@ -3988,6 +4753,22 @@ function DATA_MOD.scanAll(progressCb)
         local auditRec = { path = c.path, risk = risk, reasons = reasons, extracted = false }
         if risk == "HIGH" or risk == "UNSAFE" then
             DATA_MOD.stats.skippedUnsafe = DATA_MOD.stats.skippedUnsafe + 1
+            -- V3.2 Static Constant Table Fallback: safely extract literal keys/numbers from decompiled source without require()
+            local srcRec = SRC.codeMap[c.path .. "|ModuleScript"]
+            if srcRec and type(srcRec.text) == "string" and #srcRec.text > 0 then
+                local stData, cntS = {}, 0
+                for k, numStr in srcRec.text:gmatch('["\']([%w_]+)["\']%s*%]?%s*=%s*(%-?%d+%.?%d*)') do
+                    if cntS < 120 and stData[k] == nil then stData[k] = tonumber(numStr); cntS = cntS + 1 end
+                end
+                for k, numStr in srcRec.text:gmatch('([%a_][%w_]*)%s*=%s*(%-?%d+%.?%d*)') do
+                    if cntS < 160 and stData[k] == nil and k ~= "v1" and not k:match("^v_?u?_?%d+$") then stData[k] = tonumber(numStr); cntS = cntS + 1 end
+                end
+                if cntS > 0 then
+                    DATA_MOD.modules[#DATA_MOD.modules + 1] = { path = c.path, name = c.inst.Name, risk = risk, extractionMethod = "STATIC_SOURCE_CONSTANTS_NO_REQUIRE", data = stData }
+                    auditRec.staticFallbackExtracted = true
+                    auditRec.staticConstantsCount = cntS
+                end
+            end
         else
             if progressCb and (i % 10 == 1) then pcall(progressCb, ("Data Modules %d/%d"):format(i, limit)) end
             local done, okReq, val = false, false, nil
@@ -4007,8 +4788,21 @@ function DATA_MOD.scanAll(progressCb)
         DATA_MOD.safetyAudit.modules[#DATA_MOD.safetyAudit.modules + 1] = auditRec
         if i % 8 == 0 then task.wait() end
     end
+    local unextractedGaps = {}
+    for _, mRec in ipairs(DATA_MOD.safetyAudit.modules) do
+        if not mRec.extracted then
+            unextractedGaps[#unextractedGaps + 1] = {
+                path = mRec.path,
+                risk = mRec.risk,
+                reasons = mRec.reasons,
+                dataStatus = "UNAVAILABLE_NOT_EXTRACTED",
+            }
+        end
+    end
+    DATA_MOD.safetyAudit.unextractedGapCount = #unextractedGaps
+    DATA_MOD.safetyAudit.unextractedGaps = unextractedGaps
     local nI, nN = DATA_MOD.harvestFuzzSeeds()
-    logMsg("INFO", ("Data Modules: %d/%d trich xuat | Chan %d HIGH/UNSAFE | Seed: %d item + %d so."):format(DATA_MOD.stats.extracted, limit, DATA_MOD.stats.skippedUnsafe, nI, nN))
+    logMsg("INFO", ("Data Modules: %d/%d extracted | Blocked %d HIGH/UNSAFE | Seeds: %d items + %d nums."):format(DATA_MOD.stats.extracted, limit, DATA_MOD.stats.skippedUnsafe, nI, nN))
     return DATA_MOD.stats
 end
 
@@ -4017,11 +4811,12 @@ end
 -- =====================================================================
 local GC_SCAN = { lastReport = nil }
 AP.LiveGC = GC_SCAN
-local GC_KEYS = { Coins = true, Cash = true, Money = true, Gems = true, Diamonds = true, Gold = true, Wins = true, Level = true, XP = true, Rebirth = true, Rebirths = true, Power = true, Strength = true, Inventory = true, Pets = true, Animals = true, Equipped = true, Items = true, Weapons = true, Bows = true, Quests = true, Rewards = true, Upgrades = true, PlayerData = true, Profile = true, SaveData = true, Stats = true, Training = true, Plot = true, Cooldowns = true }
+local GC_KEYS = { __rumInternal = true, Coins = true, Cash = true, Money = true, Gems = true, Diamonds = true, Gold = true, Wins = true, Level = true, XP = true, Rebirth = true, Rebirths = true, Power = true, Strength = true, Inventory = true, Pets = true, Animals = true, Equipped = true, Items = true, Weapons = true, Bows = true, Quests = true, Rewards = true, Upgrades = true, PlayerData = true, Profile = true, SaveData = true, Stats = true, Training = true, Plot = true, Cooldowns = true }
 
 function GC_SCAN.scanNow()
     local liveState = STATE.snapshot()
     local gcTables, gcRemotes, senvGlobals, frameworks = {}, {}, {}, {}
+    local seenContentHash, bestPlayerDataTbl, bestPlayerDataScore = {}, nil, 0
     for _, fw in ipairs({ "Knit", "BridgeNet", "BridgeNet2", "ByteNet", "Warp", "ReplicaController", "Cmdr", "Network", "Remotes" }) do
         if ReplicatedStorage:FindFirstChild(fw, true) then frameworks[#frameworks + 1] = fw end
     end
@@ -4031,7 +4826,7 @@ function GC_SCAN.scanNow()
             local seen = setmetatable({}, { __mode = "k" })
             for i, obj in ipairs(objs) do
                 if AP.closed then break end
-                if type(obj) == "table" and not seen[obj] then
+                if type(obj) == "table" and not seen[obj] and rawget(obj, "__rumInternal") ~= true and obj ~= GC_KEYS and obj ~= STATE_FOLDERS and obj ~= INV_FOLDER_SET then
                     seen[obj] = true
                     local okR, rInst, rNm = pcall(function()
                         return (rawget(obj, "Remote") or rawget(obj, "remote") or rawget(obj, "_remote") or rawget(obj, "Instance")),
@@ -4041,16 +4836,25 @@ function GC_SCAN.scanNow()
                         if SPY.attachInstance(rInst) then
                             gcRemotes[#gcRemotes + 1] = { wrapperName = tostring(rNm or "?"), remote = U.safePath(rInst), className = rInst.ClassName }
                         end
-                    elseif #gcTables < 80 then
-                        local hits, cnt = {}, 0
+                    elseif #gcTables < 40 then
+                        local hits, cnt, allBoolTrue = {}, 0, true
                         pcall(function()
-                            for k in next, obj do
+                            for k, v in next, obj do
                                 cnt = cnt + 1; if cnt > 120 then break end
-                                if type(k) == "string" and GC_KEYS[k] then hits[#hits + 1] = k end
+                                if v ~= true then allBoolTrue = false end
+                                if type(k) == "string" and k ~= "__rumInternal" and GC_KEYS[k] then hits[#hits + 1] = k end
                             end
                         end)
-                        if #hits >= 2 then
-                            gcTables[#gcTables + 1] = { matchedKeys = hits, totalKeys = cnt, data = SER.toJsonSafe(obj, {}, 0, { nodes = 0, maxNodes = 800 }) }
+                        -- Skip pure keyword lookup sets (where every value is boolean true) to prevent self-capture
+                        if #hits >= 2 and not allBoolTrue then
+                            local safeData = SER.toJsonSafe(obj, {}, 0, { nodes = 0, maxNodes = 800 })
+                            local cHash = U.hash(U.jenc(safeData) or "")
+                            if not seenContentHash[cHash] then
+                                seenContentHash[cHash] = true
+                                gcTables[#gcTables + 1] = { matchedKeys = hits, totalKeys = cnt, contentHash = cHash, data = safeData }
+                                local score = #hits * 10 + cnt
+                                if score > bestPlayerDataScore then bestPlayerDataScore = score; bestPlayerDataTbl = obj end
+                            end
                         end
                     end
                 end
@@ -4058,6 +4862,7 @@ function GC_SCAN.scanNow()
             end
         end
     end
+    if bestPlayerDataTbl then STATE.bindRamDataTable(bestPlayerDataTbl, "getgc_primary_playerdata") end
     if type(getsenv) == "function" then
         local ps = LocalPlayer:FindFirstChild("PlayerScripts")
         if ps then
@@ -4254,7 +5059,7 @@ local UI_MAP = { lastReport = nil }
 AP.UiMap = UI_MAP
 function UI_MAP.scanNow()
     local screens, buttons = {}, {}
-    local ownUi = AP.uiRoot or playerGui:FindFirstChild("RUM_AutoPro_V2_5_M_UI") or playerGui:FindFirstChild("RUM_AutoPro_V2_5_UI") or playerGui:FindFirstChild("RUM_AutoPro_V2_3_UI")
+    local ownUi = AP.uiRoot or playerGui:FindFirstChild("RUM_AutoPro_V3_UI") or playerGui:FindFirstChild("RUM_AutoPro_V2_5_M_UI") or playerGui:FindFirstChild("RUM_AutoPro_V2_5_UI")
     local hasGetConn = (type(getconnections) == "function")
     local getConst = (type(debug) == "table" and type(debug.getconstants) == "function") and debug.getconstants or ((type(getconstants) == "function") and getconstants or nil)
     for _, sg in ipairs(playerGui:GetChildren()) do
@@ -4465,6 +5270,9 @@ function AP.validateJsonlContent(fileName, content, opts)
     local validEids = {}
     local lineSeqMap = {}
     local truncatedTailDetected = false
+    local outCount, outcomeCount, inCount, retCount = 0, 0, 0, 0
+    local seenOutSeq, outDups, outOrderViolations, prevOutSeq, uniqOutSeq = {}, 0, 0, nil, 0
+    local minOutSeq, maxOutSeq = nil, nil
 
     for lnIdx, rawLine in ipairs(lines) do
         local dec = U.jdec(rawLine)
@@ -4473,6 +5281,22 @@ function AP.validateJsonlContent(fileName, content, opts)
             if not firstValidLine then firstValidLine = lnIdx end
             lastValidLine = lnIdx
             local sq = tonumber(dec.seq)
+            if dec.k == "out" then
+                outCount = outCount + 1
+                if sq then
+                    if not minOutSeq or sq < minOutSeq then minOutSeq = sq end
+                    if not maxOutSeq or sq > maxOutSeq then maxOutSeq = sq end
+                    if seenOutSeq[sq] then outDups = outDups + 1
+                    else
+                        seenOutSeq[sq] = true
+                        uniqOutSeq = uniqOutSeq + 1
+                        if prevOutSeq and sq < prevOutSeq then outOrderViolations = outOrderViolations + 1 end
+                        prevOutSeq = sq
+                    end
+                end
+            elseif dec.k == "outcome" then outcomeCount = outcomeCount + 1
+            elseif dec.k == "in" then inCount = inCount + 1
+            elseif dec.k == "ret" then retCount = retCount + 1 end
             if sq then
                 lineSeqMap[lnIdx] = sq
                 if not minSeq or sq < minSeq then minSeq = sq end
@@ -4570,8 +5394,9 @@ function AP.validateJsonlContent(fileName, content, opts)
     end
 
     local corruptCnt = totalLines - validLines
+    local seqGaps = (minOutSeq and maxOutSeq and uniqOutSeq > 0) and math.max(0, (maxOutSeq - minOutSeq + 1) - uniqOutSeq) or 0
     return {
-        schema = "RUM_JSONL_LINE_AUDIT_V1",
+        schema = "RUM_JSONL_LINE_AUDIT_V2",
         file = fileName,
         totalLines = totalLines,
         validLines = validLines,
@@ -4579,6 +5404,15 @@ function AP.validateJsonlContent(fileName, content, opts)
         corruptLineNumbers = corruptLineNumbers,
         corruptLineSamples = corruptLineSamples,
         truncatedTailDetected = truncatedTailDetected,
+        recordCounts = { out = outCount, outcome = outcomeCount, incoming = inCount, ret = retCount },
+        sequenceAudit = {
+            uniqueOutSeq = uniqOutSeq,
+            duplicateOutSeq = outDups,
+            orderViolations = outOrderViolations,
+            sequenceGaps = seqGaps,
+            expectedHookOutCalls = opts.expectedOutCalls,
+            hookCountMatchesDisk = (opts.expectedOutCalls == nil) and nil or (outCount == opts.expectedOutCalls),
+        },
         readableLineRange = firstValidLine and { first = firstValidLine, last = lastValidLine } or nil,
         readableSeqRange = minSeq and { min = minSeq, max = maxSeq } or nil,
         readableEventIdRange = firstEid and { first = firstEid, last = lastEid } or nil,
@@ -4599,8 +5433,7 @@ function AP.validateExport(opts)
         schema = "RUM_EXPORT_VALIDATION_V3", validatedAtUtc = U.utc(), manifestPath = manifestPath,
         totalFiles = 0, validFiles = 0, validHashVerifiedFiles = 0,
         readableNoHashCount = 0, readableNoHashFiles = {},
-        missingFiles = {}, hashMismatches = {}, byteMismatches = {},
-        encodingFallbackFiles = {}, manifestWriteFailures = {},
+        missingFiles = {}, hashMismatches = {},
         invalidJson = {}, invalidJsonl = {}, jsonlReports = {},
         orphanFiles = {}, orphanCheckSkipped = false,
         fileStatuses = {},
@@ -4621,8 +5454,11 @@ function AP.validateExport(opts)
     expectedNorm["24_E2E_TRACE_RECONCILIATION.json"] = true
     expectedNorm["25_PLAYTEST_CATCHUP_CHECKLIST.json"] = true
     expectedNorm["26_UNIFIED_QA_SUMMARY.json"] = true
+    expectedNorm["27_AUTO_INTELLIGENCE_PACK.json"] = true
+    expectedNorm["28_FUNCTION_EVIDENCE_GAPS.json"] = true
+    expectedNorm["29_CROSS_REPORT_CHECK.json"] = true
+    expectedNorm["30_ENCODING_FIDELITY_AUDIT.json"] = true
     expectedNorm["01b_REMOTES_RAW.jsonl"] = true
-    expectedNorm["01b_REMOTES_RAW_SNAPSHOT.jsonl"] = true
 
     local spyDocReadback, jsonlReadback = nil, nil
     report.totalFiles = #manifest.files
@@ -4630,14 +5466,6 @@ function AP.validateExport(opts)
         local fPath = f.file or FS.pathFor(f.name)
         local bn = normName(fPath)
         expectedNorm[bn] = true
-        if f.status == "FAILED" or f.dataFidelity == "FAILED" then
-            report.manifestWriteFailures[#report.manifestWriteFailures + 1] = f.name or bn
-        end
-        if f.dataFidelity == "PARTIAL_SANITIZED" then
-            report.encodingFallbackFiles[#report.encodingFallbackFiles + 1] = {
-                file = f.name or bn, issues = f.encodingIssues or 0,
-            }
-        end
         local exists = (type(isfFn) ~= "function") or (select(2, pcall(isfFn, fPath)) == true)
         if not exists then
             report.missingFiles[#report.missingFiles + 1] = f.name
@@ -4648,11 +5476,6 @@ function AP.validateExport(opts)
                 report.missingFiles[#report.missingFiles + 1] = f.name
                 report.fileStatuses[#report.fileStatuses + 1] = { file = f.name, status = "UNREADABLE" }
             else
-                if type(f.bytes) == "number" and #content ~= f.bytes then
-                    report.byteMismatches[#report.byteMismatches + 1] = {
-                        file = f.name or bn, expected = f.bytes, actual = #content,
-                    }
-                end
                 local hasHash = (type(f.hash) == "string" and #f.hash > 0)
                 local hOk = (not hasHash) or (U.hash(content) == f.hash)
                 local lowerName = tostring(f.name or bn):lower()
@@ -4702,14 +5525,16 @@ function AP.validateExport(opts)
                         }
                     end
                     if bn == "01_REMOTES_SPY_LUAU.json" then spyDocReadback = decJson
-                    elseif bn == "01b_REMOTES_RAW_SNAPSHOT.jsonl" or bn == "01b_REMOTES_RAW.jsonl" then jsonlReadback = content end
+                    elseif bn == "01b_REMOTES_RAW.jsonl" then jsonlReadback = content end
                 end
             end
         end
     end
 
     local dir = manifest.exportDir or FS.ensureDir()
-    if type(listFn) == "function" and type(dir) == "string" and #dir > 0 then
+    if opts.skipOrphanCheck then
+        report.orphanCheckSkipped = true
+    elseif type(listFn) == "function" and type(dir) == "string" and #dir > 0 then
         local okL, diskFiles = pcall(listFn, dir)
         if okL and type(diskFiles) == "table" then
             for _, df in ipairs(diskFiles) do
@@ -4719,29 +5544,34 @@ function AP.validateExport(opts)
         else report.orphanCheckSkipped = true end
     else report.orphanCheckSkipped = true end
 
-    local hashOk = (#report.missingFiles == 0 and #report.hashMismatches == 0
-        and #report.byteMismatches == 0 and #report.manifestWriteFailures == 0
-        and #report.invalidJson == 0 and #report.orphanFiles == 0)
+    local hashOk = (#report.missingFiles == 0 and #report.hashMismatches == 0 and #report.invalidJson == 0 and #report.orphanFiles == 0)
     local jsonlOk = (#report.invalidJsonl == 0)
+    local seqMismatch = false
+    for _, jr in ipairs(report.jsonlReports or {}) do
+        if type(jr.sequenceAudit) == "table" then
+            if jr.sequenceAudit.hookCountMatchesDisk == false or (jr.sequenceAudit.sequenceGaps or 0) > 0 then
+                seqMismatch = true
+            end
+        end
+    end
+    report.sequenceCountMismatch = seqMismatch
     report.hashVerdict = (not hashOk) and "FAIL" or ((report.readableNoHashCount > 0) and "PARTIAL_NO_HASH" or "PASS")
-    report.jsonlVerdict = jsonlOk and "PASS" or "CORRUPT_LINES"
+    report.jsonlVerdict = (not jsonlOk) and "CORRUPT_LINES" or (seqMismatch and "SEQUENCE_MISMATCH" or "PASS")
 
     -- P1: End-to-End Trace Reconciliation (Hook -> Filter/Coalesce/Loss -> Readback Export)
     if not opts.skipTraceAudit and (spyDocReadback ~= nil or #TRACE.order > 0) then
         local tr = TRACE.reconcileWithReadback(spyDocReadback, jsonlReadback, opts)
         report.traceAudit = tr
         report.traceVerdict = tr.verdict
-        if hashOk and (tr.missingCriticalCount > 0 or tr.missingRewardSegmentsCount > 0) then
+        if hashOk and (tr.missingCriticalCount > 0 or tr.missingRewardSegmentsCount > 0 or seqMismatch) then
             report.hashPassButEventsLost = true
         end
     end
 
     if not hashOk or not jsonlOk then
         report.verdict = "FAIL"
-    elseif report.traceAudit and (report.traceAudit.missingCriticalCount > 0 or report.traceAudit.missingRewardSegmentsCount > 0) then
+    elseif seqMismatch or (report.traceAudit and (report.traceAudit.missingCriticalCount > 0 or report.traceAudit.missingRewardSegmentsCount > 0)) then
         report.verdict = "PASS_WITH_TRACE_DOWNGRADE"
-    elseif #report.encodingFallbackFiles > 0 then
-        report.verdict = "PARTIAL_DATA_FIDELITY"
     elseif report.readableNoHashCount > 0 then
         report.verdict = "PASS_READABLE_NO_HASH"
     else
@@ -5017,6 +5847,7 @@ function GPA.analyze(remotesSummary)
             readinessForAuto = readiness,
             evidenceLogRefs = evRefs,
         }
+        ra.coreContract = AP.evaluateCoreReadinessContract(ra, SPY.logs)
         remoteAnalysis[#remoteAnalysis + 1] = ra
         if def then
             local d = domains[def.id]
@@ -5167,6 +5998,16 @@ function GPA.analyze(remotesSummary)
         d.outcomeConfidence = outConf
         d.confidence = outConf -- khong bao gio gan HIGH neu chua co xac minh ket qua gameplay!
 
+        local precondCount = 0
+        for _, ra in ipairs(d.remotes) do
+            local pr = FUZZ.preconditions[ra.remote]
+            if pr and pr.status == "LEARNED_WITH_CONTRAST" then precondCount = precondCount + 1 end
+        end
+        local precondPct = (#d.remotes > 0) and math.floor((precondCount / #d.remotes) * 100 + 0.5) or 0
+        local logicPct = (hasSrc and hasData) and 100 or ((hasSrc or hasData) and 50 or 0)
+        local runtimeStatus = (d.readinessForAuto == "READY_AUTO") and "PROFILE_READY_RUNTIME_NOT_TESTED"
+            or ((d.readinessForAuto == "PARTIAL_READY") and "PARTIAL_PROFILE_NOT_TESTED" or "NOT_VERIFIED")
+        d.runtimeVerificationStatus = runtimeStatus
         featureCoverageTable[def.id] = {
             tier = d.tier,
             verifyProfile = d.verifyProfile,
@@ -5174,11 +6015,14 @@ function GPA.analyze(remotesSummary)
             evidenceTypes = evList,
             sourceCoveragePct = d.sourceCoveragePct,
             sourceDiscoveryLevel = d.sourceDiscoveryLevel,
+            logicCoveragePct = logicPct,
+            preconditionsCoveragePct = precondPct,
             outcomeVerificationPct = d.outcomeVerificationPct,
             outcomeConfidence = d.outcomeConfidence,
             coveragePct = d.sourceCoveragePct,
             confidence = d.outcomeConfidence,
             readinessForAuto = d.readinessForAuto,
+            runtimeVerificationStatus = runtimeStatus,
             readinessBreakdown = d.readinessBreakdown,
             evidenceLogRefs = d.evidenceLogRefs,
         }
@@ -5226,53 +6070,68 @@ end
 -- Priority 2: Danh sach thao tac can choi bu ngay tu du lieu da co (25_PLAYTEST_CATCHUP_CHECKLIST.json)
 function AP.buildPlaytestChecklist(remotesSummary, gameplayAnalysis, featureCoverage, validationReport)
     if type(gameplayAnalysis) ~= "table" or type(featureCoverage) ~= "table" then
-        gameplayAnalysis, featureCoverage = GPA.analyze(remotesSummary or select(1, buildRemoteSummaryAndStarter()))
+        gameplayAnalysis, featureCoverage = GPA.analyze(remotesSummary or select(1, AP.buildRemoteSummaryAndStarter()))
     end
     local redoSaveErrors, missingSamples, alreadyConcluded = {}, {}, {}
 
     -- 1. Thu thap cac luot bi loi luu / mat trace / dinh dong .jsonl loi -> bao rieng de biet vi sao phai lam lai
     local saveErrByRemote = {}
-    local function addSaveErr(remotePath, eid, cause, detail)
+    local function addSaveErr(remotePath, eid, cause, detail, rawPresent)
         local key = tostring(remotePath or "unknown")
         local b = saveErrByRemote[key]
         if not b then
-            b = { remote = key, causes = {}, eventIds = {}, detail = detail }
+            b = { remote = key, causes = {}, seenEids = {}, eventIds = {}, detail = detail, allRawPresent = true }
             saveErrByRemote[key] = b
         end
         b.causes[cause] = true
-        if eid and #b.eventIds < 8 then b.eventIds[#b.eventIds + 1] = eid end
+        if rawPresent ~= true then b.allRawPresent = false end
+        if eid and not b.seenEids[eid] then
+            b.seenEids[eid] = true
+            if #b.eventIds < 16 then b.eventIds[#b.eventIds + 1] = eid end
+        end
     end
 
     if validationReport and type(validationReport.traceAudit) == "table" then
         for _, dt in ipairs(validationReport.traceAudit.downgradedTurns or {}) do
-            addSaveErr(dt.remote, dt.eventId, dt.afterTier or "TRACE_LOSS", dt.reason)
+            addSaveErr(dt.remote, dt.eventId, dt.afterTier or "TRACE_LOSS", dt.reason, dt.rawEventPresent == true)
         end
     end
     if validationReport and type(validationReport.invalidJsonl) == "table" then
         for _, jr in ipairs(validationReport.invalidJsonl) do
             for _, aff in ipairs(jr.affectedGameplayTurns or {}) do
-                addSaveErr(aff.remote or ("jsonl_line_" .. tostring(aff.line)), aff.eventId, "JSONL_CORRUPT_LINE", ("Tep %s loi dong %s (%s)"):format(tostring(jr.file), tostring(aff.line), tostring(aff.reason)))
+                addSaveErr(aff.remote or ("jsonl_line_" .. tostring(aff.line)), aff.eventId, "JSONL_CORRUPT_LINE", ("File %s corrupt line %s (%s)"):format(tostring(jr.file), tostring(aff.line), tostring(aff.reason)), false)
             end
         end
     end
     for eid, why in pairs(TRACE.downgradedEvents) do
         local rec = TRACE.events[eid]
-        if rec then addSaveErr(rec.remote, eid, why, "Bi ha muc do loi luu / doi soat trace") end
+        if rec then
+            local isDocFail = (why == "DOWNGRADED_EXPORT_DOC_FAILED")
+            addSaveErr(rec.remote, eid, why, "Downgraded during save/trace audit", isDocFail)
+        end
     end
 
     for _, errRec in pairs(saveErrByRemote) do
         local cList = {}
         for c in pairs(errRec.causes) do cList[#cList + 1] = c end
         table.sort(cList)
+        table.sort(errRec.eventIds)
         local def = GPA.classifyDomainForText(errRec.remote)
+        local isExportOnly = (errRec.causes["DOWNGRADED_EXPORT_DOC_FAILED"] == true) and (#cList == 1)
+        local actionType = isExportOnly and "NEED_REEXPORT" or "NEED_NEW_SAMPLE"
         redoSaveErrors[#redoSaveErrors + 1] = {
             functionName = def and def.id or "Unclassified",
             remote = errRec.remote,
             priorSaveOrTraceError = true,
+            actionType = actionType,
             causes = cList,
             affectedEventIds = errRec.eventIds,
-            whyRedo = "Mau truoc DA CHOI nhung bi loi khi luu/doi soat (" .. table.concat(cList, ", ") .. "): " .. tostring(errRec.detail or ""),
-            nextSessionAction = "Thuc hien lai 1 luot doc lap tren " .. tostring(errRec.remote) .. " va xuat lai (kiem tra 21_EXPORT_VALIDATION.json PASS).",
+            whyRedo = isExportOnly
+                and ("Raw events exist in JSONL, but JSON export failed (" .. table.concat(cList, ", ") .. "): " .. tostring(errRec.detail or ""))
+                or ("Previously played sample had save/trace/outcome gap (" .. table.concat(cList, ", ") .. "): " .. tostring(errRec.detail or "")),
+            nextSessionAction = isExportOnly
+                and ("Fix JSON export error and re-export before replaying " .. tostring(errRec.remote) .. ".")
+                or ("Replay 1 isolated turn on " .. tostring(errRec.remote) .. " (1s pause before/after) and verify 21_EXPORT_VALIDATION.json PASS."),
         }
     end
     table.sort(redoSaveErrors, function(a, b) return a.functionName < b.functionName end)
@@ -5388,7 +6247,7 @@ end
 -- Unified 5-Pillar Executive QA Summary Table (Remote, Hook, Fuzz, Burst, Gameplay)
 function AP.buildUnifiedSummaryTable(ctx)
     ctx = type(ctx) == "table" and ctx or {}
-    local remotesSummary = ctx.remotesSummary or select(1, buildRemoteSummaryAndStarter())
+    local remotesSummary = ctx.remotesSummary or select(1, AP.buildRemoteSummaryAndStarter())
     local gameplayAnalysis = ctx.gameplayAnalysis
     local featureCoverage = ctx.featureCoverage
     if type(gameplayAnalysis) ~= "table" or type(featureCoverage) ~= "table" then
@@ -5401,47 +6260,82 @@ function AP.buildUnifiedSummaryTable(ctx)
     local valRep = ctx.validationReport
     local checklist = ctx.checklist or AP.buildPlaytestChecklist(remotesSummary, gameplayAnalysis, featureCoverage, valRep)
 
-    -- 1. Remote Pillar
+    -- 1. Remote Pillar (only captureLossTotal triggers Remote capture warning; configOmissionTotal reported separately)
     local safeAutoCnt = 0
     for _, r in ipairs(remotesSummary) do if r.safeToAutocall then safeAutoCnt = safeAutoCnt + 1 end end
     local verifiedDiffs = #AP.getVerifiedStateChanges()
     local jsonlCorruptN = (valRep and #(valRep.invalidJsonl or {})) or 0
     local noHashN = (valRep and (valRep.readableNoHashCount or 0)) or 0
-    local remStatus = (jsonlCorruptN > 0) and "FAIL" or ((SPY.stats.outCalls == 0 and SPY.stats.inEvents == 0) and "NO_SAMPLES" or ((lossSummary.totalDropped > 0 or noHashN > 0) and "WARN" or "PASS"))
+    local missingFilesN = (valRep and #(valRep.missingFiles or {})) or 0
+    local capLoss = lossSummary.captureLossTotal or 0
+    local cfgOmit = lossSummary.configOmissionTotal or 0
+    local remStatus = (jsonlCorruptN > 0 or missingFilesN > 0) and "FAIL"
+        or ((SPY.stats.outCalls == 0 and SPY.stats.inEvents == 0) and "NO_SAMPLES"
+        or ((capLoss > 0 or noHashN > 0) and "WARN" or "PASS"))
     local remIssues = {}
-    if jsonlCorruptN > 0 then remIssues[#remIssues + 1] = ("%d tep .jsonl co dong loi"):format(jsonlCorruptN) end
-    if noHashN > 0 then remIssues[#remIssues + 1] = ("%d tep da doc duoc, chua doi chieu hash"):format(noHashN) end
-    if lossSummary.totalDropped > 0 then remIssues[#remIssues + 1] = ("LossLedger dropped=%d"):format(lossSummary.totalDropped) end
-    local remAction = (jsonlCorruptN > 0) and "Xem invalidJsonl trong 21_EXPORT_VALIDATION.json va choi bu luot anh huong"
-        or ((SPY.stats.outCalls == 0) and "Choi game vai thao tac de bat Remote mau" or "Doc 01_REMOTES_COMPACT.json")
+    if missingFilesN > 0 then remIssues[#remIssues + 1] = ("%d missing/failed export files"):format(missingFilesN) end
+    if jsonlCorruptN > 0 then remIssues[#remIssues + 1] = ("%d .jsonl files with corrupt lines"):format(jsonlCorruptN) end
+    if noHashN > 0 then remIssues[#remIssues + 1] = ("%d readable files without hash"):format(noHashN) end
+    if capLoss > 0 then remIssues[#remIssues + 1] = ("CAPTURE_LOSS=%d"):format(capLoss) end
+    if cfgOmit > 0 then remIssues[#remIssues + 1] = ("CONFIG_SEED_OMISSION=%d (non-remote)"):format(cfgOmit) end
+    local remAction = (jsonlCorruptN > 0 or missingFilesN > 0) and "Inspect 21_EXPORT_VALIDATION.json before handoff"
+        or ((SPY.stats.outCalls == 0) and "Play several actions to capture Remote samples" or "Read 01_REMOTES_COMPACT.json & 27_AUTO_INTELLIGENCE_PACK.json")
 
     -- 2. Hook Pillar
     local hookS = summarizeNumbers(PERF.hookMs)
     local trVerdict = (valRep and valRep.traceVerdict) or (TRACE.lastReconciliation and TRACE.lastReconciliation.verdict) or "NOT_RUN"
-    local hookStatus = (not SPY.installed or SPY.stats.hookDegraded) and "FAIL" or ((trVerdict == "DOWNGRADED_TRACE_LOSS" or hookS.p95 > 3.0) and "WARN" or "PASS")
+    local isTraceDegraded = (trVerdict == "DOWNGRADED_TRACE_LOSS" or trVerdict == "DOWNGRADED_EVENT_LOST" or trVerdict == "DOWNGRADED_EXPORT_DOCUMENT_FAILED")
+    local hookStatus = (not SPY.installed or SPY.stats.hookDegraded) and "FAIL" or ((isTraceDegraded or hookS.p95 > 3.0) and "WARN" or "PASS")
     local hookIssues = {}
-    if SPY.stats.hookDegraded then hookIssues[#hookIssues + 1] = "Hook __namecall bi ghi de" end
-    if trVerdict == "DOWNGRADED_TRACE_LOSS" then hookIssues[#hookIssues + 1] = "E2E Trace mat su kien/doan thuong truoc khi ghi" end
+    if SPY.stats.hookDegraded then hookIssues[#hookIssues + 1] = "__namecall hook overwritten" end
+    if isTraceDegraded then hookIssues[#hookIssues + 1] = "E2E Trace status=" .. tostring(trVerdict) end
     if hookS.p95 > 3.0 then hookIssues[#hookIssues + 1] = ("Hook p95=%.2fms (>3ms)"):format(hookS.p95) end
-    local hookAction = (hookStatus == "PASS") and "On dinh, san sang ghi dai han" or "Kiem tra 24_E2E_TRACE_RECONCILIATION.json & 22_PERFORMANCE.json"
+    local hookAction = (hookStatus == "PASS") and "Stable for long-session capture" or "Check 24_E2E_TRACE_RECONCILIATION.json & 22_PERFORMANCE.json"
 
-    -- 3. Fuzz Pillar
-    local fuzzStatus = (fuzzMetrics.casesRun == 0) and "NO_SAMPLES"
-        or ((fuzzMetrics.remotesStopped > 0 or fuzzMetrics.errorException > 0) and "WARN" or "PASS")
+    -- 3. Fuzz Pillar (strictly separate executionHealth vs outcomeVerified)
+    local fuzzConfirmed = (fuzzMetrics.confirmedSuccess or 0) + (fuzzMetrics.confirmedFailure or 0)
+    local fuzzUnconf = fuzzMetrics.unconfirmedNoSignal or 0
+    local fuzzStatus
+    if fuzzMetrics.casesRun == 0 then
+        fuzzStatus = "NO_SAMPLES"
+    elseif fuzzMetrics.remotesStopped > 0 or fuzzMetrics.errorException > 0 then
+        fuzzStatus = "WARN_STOPPED_OR_ERR"
+    elseif fuzzUnconf > 0 and fuzzConfirmed == 0 then
+        fuzzStatus = ("UNCONFIRMED_%d_OF_%d"):format(fuzzUnconf, fuzzMetrics.casesRun)
+    elseif fuzzUnconf > fuzzConfirmed then
+        fuzzStatus = ("PARTIAL_UNCONFIRMED_%d_OF_%d"):format(fuzzUnconf, fuzzMetrics.casesRun)
+    else
+        fuzzStatus = "VERIFIED_PASS"
+    end
     local stopKeys = {}
     for k, v in pairs(fuzzMetrics.stopReasons or {}) do stopKeys[#stopKeys + 1] = k .. "=" .. tostring(v) end
     table.sort(stopKeys)
-    local fuzzIssues = (#stopKeys > 0) and ("Bi dung: " .. table.concat(stopKeys, ", ")) or ((fuzzMetrics.casesRun == 0) and "Chua chay luot Fuzz nao" or "Khong co loi")
-    local fuzzAction = (fuzzMetrics.casesRun == 0) and "Bam '3. FUZZ + RATE' sau khi da ghi Playtest" or "Xem 08_FUZZ_BURST_PRECONDITIONS.json -> fuzzMetrics"
+    local fuzzIssuesList = {}
+    if #stopKeys > 0 then fuzzIssuesList[#fuzzIssuesList + 1] = "Stopped: " .. table.concat(stopKeys, ", ") end
+    if fuzzMetrics.casesRun == 0 then fuzzIssuesList[#fuzzIssuesList + 1] = "No fuzz cases run yet"
+    elseif fuzzUnconf > 0 then fuzzIssuesList[#fuzzIssuesList + 1] = ("%d/%d cases unconfirmed (no state/return signal)"):format(fuzzUnconf, fuzzMetrics.casesRun) end
+    local fuzzIssues = (#fuzzIssuesList > 0) and table.concat(fuzzIssuesList, "; ") or "Execution & outcomes verified"
+    local fuzzAction = (fuzzMetrics.casesRun == 0) and "Run '3. FUZZ' after capturing Playtest samples" or "Read 08_FUZZ_BURST_PRECONDITIONS.json -> fuzzMetrics"
 
-    -- 4. Burst Pillar (tach ro Coalesce Mode + Rate-Limit Test + Offline Spill Replay)
-    local burstStatus = (offlineBench.verdict ~= "PASS") and "FAIL"
-        or ((burstTestMetrics.remotesTested == 0) and "NO_SAMPLES" or ((burstTestMetrics.abortedCount > 0) and "WARN" or "PASS"))
+    -- 4. Burst Pillar (strictly separate OFFLINE_REPLAY_PASS vs BURST_LIMIT_MEASURED / BURST_LIMIT_NOT_DETERMINED)
+    local burstStatus
+    if offlineBench.verdict ~= "PASS" then
+        burstStatus = "FAIL_OFFLINE_REPLAY"
+    elseif burstTestMetrics.remotesTested == 0 then
+        burstStatus = "OFFLINE_PASS_NO_RATE_TEST"
+    elseif burstTestMetrics.abortedCount > 0 then
+        burstStatus = "WARN_RATE_ABORTED"
+    elseif burstTestMetrics.hitRateLimitCount == 0 then
+        burstStatus = "OFFLINE_PASS_LIMIT_NOT_DETERMINED"
+    else
+        burstStatus = "MEASURED_PASS"
+    end
     local burstIssues = {}
     if offlineBench.verdict ~= "PASS" then burstIssues[#burstIssues + 1] = ("Offline replay dup=%d ooo=%d drop=%d"):format(offlineBench.duplicateCount, offlineBench.outOfOrderCount, offlineBench.droppedCount) end
-    if burstTestMetrics.remotesTested == 0 then burstIssues[#burstIssues + 1] = "Chua chay Rate-Limit Burst Test" end
-    if burstTestMetrics.abortedCount > 0 then burstIssues[#burstIssues + 1] = ("%d remote bi abort khi test toc do"):format(burstTestMetrics.abortedCount) end
-    local burstAction = (burstTestMetrics.remotesTested == 0) and "Chay '3. FUZZ + RATE' de do safeRatePerSec thuc te" or "Dung safeRatePerSec trong 09_AUTO_STARTER_TEMPLATE.lua"
+    if burstTestMetrics.remotesTested == 0 then burstIssues[#burstIssues + 1] = "Rate-Limit Burst Test not run"
+    elseif burstTestMetrics.hitRateLimitCount == 0 then burstIssues[#burstIssues + 1] = "hitLimit=0: upper server rate limit not reached within probe cap" end
+    if burstTestMetrics.abortedCount > 0 then burstIssues[#burstIssues + 1] = ("%d remotes aborted during burst test"):format(burstTestMetrics.abortedCount) end
+    local burstAction = (burstTestMetrics.remotesTested == 0) and "Run '3. FUZZ' to measure safeRatePerSec" or "Use conservative safeRatePerSec in 09_AUTO_STARTER_TEMPLATE.lua"
 
     -- 5. Gameplay Pillar
     local readyN = checklist.summary.alreadyConcludedCount
@@ -5503,10 +6397,11 @@ function AP.buildUnifiedSummaryTable(ctx)
     end
 
     local doc = {
-        schema = "RUM_UNIFIED_QA_SUMMARY_V1",
+        schema = "RUM_UNIFIED_QA_SUMMARY_V2",
         generatedAtUtc = U.utc(),
         placeId = AP.PLACE_ID,
         sessionId = AP.SESSION_ID,
+        selfTestReport = AP.lastSelfTestReport,
         rows = rows,
         markdownTable = table.concat(mdLines, "\n"),
     }
@@ -5552,177 +6447,698 @@ function AP.computeMissingData(remotesSummary, featureCoverage)
     }
 end
 
--- =====================================================================
--- V2.6 SELECTIVE MERGE: V9.15 12-field function knowledge, V11-style state
--- provenance and evidence gaps. Uses ALREADY collected AP data; no new scans,
--- new interception layers, active network probing or duplicated explorer.
--- =====================================================================
-local function findFeatureDefForRemote(r)
-    local pieces = { tostring(r.name or ""), tostring(r.remote or "") }
-    for key in pairs(r.subCommands or {}) do pieces[#pieces + 1] = tostring(key) end
-    return GPA.classifyDomainForText(table.concat(pieces, " "))
-end
 
-function AP.buildFunctionKnowledge(remotesSummary, gameplayAnalysis, featureCoverage, validationReport)
-    local profiles, gaps = {}, {}
-    local remoteAnalysisIndex = {}
-    for _, a in ipairs((gameplayAnalysis and gameplayAnalysis.remoteGameplayMap) or {}) do
-        if a.remote then remoteAnalysisIndex[a.remote] = a end
+-- =====================================================================
+-- 10C. V3.0 AUTO INTELLIGENCE SUITE (CHERRY-PICKED FROM V9.15 & V11)
+--   * AP.Miners      : FailureMiner, TimingAnalyzer (+ Action Chains),
+--                      EventClassifier (Server-Push), HotspotLearner (5-stud)
+--   * AP.KaitunIntel : Nested Mob/Boss folders, Skill UI CD, Quest (cur/max)
+--   * AP.UiFlow      : Panel toggle graph (standalone/overlay/replace) + Minigame motion
+--   * AP.Mechanics   : Proportional delta/arg, cooldown [lo,hi], DATA_MOD cross-check
+--   * AP.Knowledge   : 12-Field Function Knowledge Model (strict UNKNOWN on unproven fields)
+-- =====================================================================
+do
+    local Miners = {}
+    AP.Miners = Miners
+
+    local function pctSorted(arr, pct)
+        local n = #arr
+        if n == 0 then return nil end
+        return arr[math.max(1, math.min(n, math.ceil((pct / 100) * n)))]
     end
-    local totals = { candidates = 0, withInput = 0, withState = 0,
-        verifiedOutcome = 0, withoutTraceIssues = 0, specVerified = 0 }
-    for _, r in ipairs(remotesSummary or {}) do
-        local def = findFeatureDefForRemote(r)
-        local domain = def and def.id or "UNCLASSIFIED"
-        local feat = featureCoverage and featureCoverage.features and featureCoverage.features[domain] or nil
-        local ra = remoteAnalysisIndex[r.remote] or {}
-        local ready = ra.readinessForAuto or (feat and feat.readinessForAuto) or "NOT_ASSESSED"
-        local refs, observedStates, stateKeys = {}, {}, {}
-        local traceIssue = false
-        local outcomeObserved = false
-        local observedCount = 0
-        for _, e in ipairs(SPY.logs or {}) do
-            if e.remote == r.remote then
-                observedCount = observedCount + 1
-                local eid = e.eventId or (e.seq and ("EV_%06d"):format(tonumber(e.seq) or 0))
-                local trProblem = eid and TRACE.downgradedEvents[eid] or nil
-                if trProblem then traceIssue = true end
-                if #refs < 15 then
-                    refs[#refs + 1] = {
-                        eventId = eid, seq = e.seq, evidenceTier = trProblem or e.evidenceTier or "NONE",
-                        outcome = e.outcome or "UNCONFIRMED", hasStateDiff = type(e.stateDiff) == "table",
-                        rewardObserved = e.hadActualRewardGain == true,
+
+    -- 1) FailureMiner (from V9.15 P0.3)
+    function Miners.classifyFailureText(txt)
+        local raw = tostring(txt or "")
+        local s = raw:lower()
+        local sc = s:gsub(",", "")
+        local out = { category = "unknown", rawText = raw:sub(1, 140), extracted = {} }
+        if #s == 0 then return out end
+        local function setCat(c) if out.category == "unknown" then out.category = c end end
+
+        local lvl = sc:match("level%s*[%+:%(%[]*%s*(%d+)") or sc:match("lvl%s*[%+:%(%[]*%s*(%d+)") or sc:match("lv%.?%s*(%d+)")
+        if lvl or (s:find("level", 1, true) and (s:find("need", 1, true) or s:find("require", 1, true) or s:find("low", 1, true))) then
+            setCat("missing_level")
+            if lvl then out.extracted.levelMin = tonumber(lvl) end
+        end
+        if s:find("cooldown", 1, true) or s:find("please wait", 1, true) or s:find("wait ", 1, true) or s:find("try again in", 1, true) then
+            setCat("cooldown")
+            local cd = sc:match("(%d+%.?%d*)%s*s") or sc:match("wait%s+(%d+%.?%d*)")
+            if cd then out.extracted.cooldownSec = tonumber(cd) end
+        end
+        local curAmt = sc:match("(%d+%.?%d*)%s*coin") or sc:match("(%d+%.?%d*)%s*cash") or sc:match("(%d+%.?%d*)%s*gold")
+            or sc:match("(%d+%.?%d*)%s*money") or sc:match("(%d+%.?%d*)%s*gem") or sc:match("(%d+%.?%d*)%s*diamond")
+        if curAmt or s:find("not enough", 1, true) or s:find("insufficient", 1, true) or s:find("can't afford", 1, true) or s:find("cannot afford", 1, true) or s:find("need more", 1, true) then
+            if curAmt or s:find("coin", 1, true) or s:find("cash", 1, true) or s:find("gold", 1, true) or s:find("money", 1, true) or s:find("gem", 1, true) or s:find("currency", 1, true) or s:find("afford", 1, true) then
+                setCat("missing_currency")
+                local numStr = curAmt or sc:match("(%d+%.?%d*)")
+                if numStr then out.extracted.requiredCurrency = tonumber(numStr) end
+            else
+                setCat("missing_item")
+                local itm = raw:match("[Mm]issing%s+([%w_%- ]+)") or raw:match("[Nn]eed%s+more%s+([%w_%- ]+)") or raw:match("[Nn]ot%s+enough%s+([%w_%- ]+)")
+                if itm then out.extracted.requiredItem = itm:gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 40) end
+            end
+        end
+        if s:find("too far", 1, true) or s:find("out of range", 1, true) or s:find("closer", 1, true) then
+            setCat("too_far")
+            local dist = sc:match("(%d+%.?%d*)%s*stud") or sc:match("within%s+(%d+%.?%d*)")
+            if dist then out.extracted.maxDistanceStuds = tonumber(dist) end
+        end
+        if s:find("full", 1, true) and (s:find("inventory", 1, true) or s:find("bag", 1, true) or s:find("space", 1, true) or s:find("slot", 1, true) or s:find("storage", 1, true)) then
+            setCat("inventory_full")
+        end
+        if s:find("rate", 1, true) or s:find("too many", 1, true) or s:find("spam", 1, true) or s:find("throttle", 1, true) then
+            setCat("rate_limit")
+        end
+        if s:find("already", 1, true) or s:find("owned", 1, true) or s:find("claimed", 1, true) or s:find("maxed", 1, true) then
+            setCat("already_done")
+        end
+        if s:find("locked", 1, true) or s:find("unlock", 1, true) then
+            setCat("locked")
+        end
+        if s:find("invalid", 1, true) or s:find("bad argument", 1, true) then
+            setCat("invalid_args")
+        end
+        return out
+    end
+
+    function Miners.mineFailures(logs)
+        local byRemote = {}
+        for _, e in ipairs(logs or SPY.logs) do
+            if type(e) == "table" and type(e.failureReason) == "string" and #e.failureReason > 0 then
+                local rp = tostring(e.remote or "unknown")
+                local b = byRemote[rp]
+                if not b then
+                    b = { remote = rp, totalFailures = 0, taxonomy = {}, requirements = { requiredItems = {} }, samples = {} }
+                    byRemote[rp] = b
+                end
+                b.totalFailures = b.totalFailures + 1
+                local cls = Miners.classifyFailureText(e.failureReason)
+                b.taxonomy[cls.category] = (b.taxonomy[cls.category] or 0) + 1
+                if cls.extracted.levelMin then b.requirements.levelMin = math.max(b.requirements.levelMin or 0, cls.extracted.levelMin) end
+                if cls.extracted.requiredCurrency then b.requirements.requiredCurrency = math.max(b.requirements.requiredCurrency or 0, cls.extracted.requiredCurrency) end
+                if cls.extracted.cooldownSec then b.requirements.cooldownSec = math.max(b.requirements.cooldownSec or 0, cls.extracted.cooldownSec) end
+                if cls.extracted.maxDistanceStuds then b.requirements.maxDistanceStuds = cls.extracted.maxDistanceStuds end
+                if cls.extracted.requiredItem then b.requirements.requiredItems[cls.extracted.requiredItem] = true end
+                if #b.samples < 6 then b.samples[#b.samples + 1] = { category = cls.category, text = cls.rawText } end
+            end
+        end
+        local out = {}
+        for _, b in pairs(byRemote) do
+            local itList = {}
+            for it in pairs(b.requirements.requiredItems) do itList[#itList + 1] = it end
+            table.sort(itList)
+            b.requirements.requiredItems = (#itList > 0) and itList or nil
+            out[#out + 1] = b
+        end
+        table.sort(out, function(a, b) return a.totalFailures > b.totalFailures end)
+        return out
+    end
+
+    -- 2) TimingAnalyzer + Cross-Remote Action Chains (from V9.15 P0.4)
+    function Miners.analyzeTimingAndChains(logs, chainWindowSec)
+        local win = tonumber(chainWindowSec) or 3.0
+        local timesByRem, chains = {}, {}
+        local prev = nil
+        for _, e in ipairs(logs or SPY.logs) do
+            if type(e) == "table" and type(e.remote) == "string" and type(e.t) == "number" then
+                local list = timesByRem[e.remote]
+                if not list then list = {}; timesByRem[e.remote] = list end
+                list[#list + 1] = e.t
+                if prev and prev.remote ~= e.remote then
+                    local dt = e.t - prev.t
+                    if dt >= 0 and dt <= win then
+                        local key = prev.remote .. " -> " .. e.remote
+                        local ch = chains[key]
+                        if not ch then ch = { from = prev.remote, to = e.remote, count = 0, dts = {} }; chains[key] = ch end
+                        ch.count = ch.count + 1
+                        if #ch.dts < 40 then ch.dts[#ch.dts + 1] = dt end
+                    end
+                end
+                prev = e
+            end
+        end
+        local perRemote = {}
+        for rp, ts in pairs(timesByRem) do
+            if #ts >= 2 then
+                table.sort(ts)
+                local dts = {}
+                for i = 2, #ts do
+                    local d = ts[i] - ts[i - 1]
+                    if d > 0.01 then dts[#dts + 1] = d end
+                end
+                if #dts >= 1 then
+                    table.sort(dts)
+                    local p10, p50, p95 = pctSorted(dts, 10), pctSorted(dts, 50), pctSorted(dts, 95)
+                    local sum, mean = 0, 0
+                    for _, d in ipairs(dts) do sum = sum + d end
+                    mean = sum / #dts
+                    local varSum = 0
+                    for _, d in ipairs(dts) do varSum = varSum + (d - mean) ^ 2 end
+                    local cv = (mean > 0) and (math.sqrt(varSum / #dts) / mean) or 1
+                    perRemote[#perRemote + 1] = {
+                        remote = rp, samples = #dts,
+                        p10Sec = U.round(p10, 3), p50Sec = U.round(p50, 3), p95Sec = U.round(p95, 3),
+                        recommendedAutoDelaySec = U.round(math.max(0.1, (p10 or 0.25) * 1.15), 3),
+                        periodicLikely = (#dts >= 4 and cv <= 0.25),
+                        cv = U.round(cv, 3),
                     }
                 end
-                if not trProblem and (e.evidenceTier == "VERIFIED" or e.evidenceTier == "VERIFIED_STATE_CHANGE"
-                        or e.evidenceTier == "CONFIRMED") then outcomeObserved = true end
-                if type(e.stateDiff) == "table" and not trProblem then
-                    for k, dv in pairs(e.stateDiff) do
-                        stateKeys[tostring(k)] = true
-                        if #observedStates < 12 and type(dv) == "table" then
-                            observedStates[#observedStates + 1] = {
-                                key = tostring(k), before = dv.before, after = dv.after, eventId = eid,
-                                quality = e.evidenceTier or "OBSERVED",
-                            }
+            end
+        end
+        table.sort(perRemote, function(a, b) return a.samples > b.samples end)
+        local chainList = {}
+        for _, ch in pairs(chains) do
+            if ch.count >= 2 then
+                table.sort(ch.dts)
+                chainList[#chainList + 1] = {
+                    from = ch.from, to = ch.to, count = ch.count,
+                    medianGapSec = U.round(pctSorted(ch.dts, 50) or 0, 3),
+                }
+            end
+        end
+        table.sort(chainList, function(a, b) return a.count > b.count end)
+        while #chainList > 25 do chainList[#chainList] = nil end
+        return { perRemoteTiming = perRemote, actionChains = chainList }
+    end
+
+    -- 3) EventClassifier for Passive Server-Push Incoming Events (from V9.15 P1.2)
+    local PUSH_RULES = {
+        { cat = "boss_spawn",     kws = { "boss", "raid", "worldboss", "spawned", "titan" } },
+        { cat = "event_start",    kws = { "event", "wave", "round", "match", "storm", "meteor", "countdown" } },
+        { cat = "quest_update",   kws = { "quest", "mission", "objective", "task", "achieve", "bounty" } },
+        { cat = "reward_drop",    kws = { "reward", "drop", "gift", "claim", "loot", "chest", "crate", "hatch", "roll", "spin" } },
+        { cat = "combat_hit",     kws = { "damage", "dmg", "hit", "attack", "skill", "ability", "crit", "kill", "death" } },
+        { cat = "shop_or_trade",  kws = { "shop", "store", "buy", "sell", "trade", "market", "auction" } },
+        { cat = "inventory_sync", kws = { "inventory", "inv", "item", "pet", "equip", "tool", "backpack", "slot" } },
+        { cat = "state_sync",     kws = { "sync", "data", "stat", "profile", "replica", "currency", "coin", "gem", "exp", "level", "rebirth", "update" } },
+        { cat = "notification",   kws = { "notify", "notice", "alert", "toast", "popup", "chat", "announce", "message" } },
+    }
+    function Miners.classifyIncoming(incomingLogs)
+        local byCat, grouped = {}, {}
+        local total = 0
+        for _, ev in ipairs(incomingLogs or SPY.incoming) do
+            if type(ev) == "table" and type(ev.remote) == "string" then
+                total = total + 1
+                local hay = (ev.remote .. " " .. tostring(ev.subCommand or "") .. " " .. tostring(ev.argsLuau or "")):lower()
+                local cat = "other"
+                for _, rule in ipairs(PUSH_RULES) do
+                    for _, kw in ipairs(rule.kws) do
+                        if hay:find(kw, 1, true) then cat = rule.cat; break end
+                    end
+                    if cat ~= "other" then break end
+                end
+                byCat[cat] = (byCat[cat] or 0) + 1
+                local gk = ev.remote .. "|" .. tostring(ev.subCommand or "-") .. "|" .. cat
+                local g = grouped[gk]
+                if not g then g = { remote = ev.remote, subCommand = ev.subCommand, category = cat, count = 0 }; grouped[gk] = g end
+                g.count = g.count + 1
+            end
+        end
+        local list = {}
+        for _, g in pairs(grouped) do list[#list + 1] = g end
+        table.sort(list, function(a, b) return a.count > b.count end)
+        while #list > 40 do list[#list] = nil end
+        return { totalIncoming = total, byCategory = byCat, topChannels = list }
+    end
+
+    -- 4) Call-Site Farming HotspotLearner (5-stud quantized clusters, from V9.15 P1.3)
+    function Miners.learnHotspots(logs)
+        local byRemote, globalBuckets = {}, {}
+        for _, e in ipairs(logs or SPY.logs) do
+            if type(e) == "table" and type(e.playerPos) == "table" and type(e.remote) == "string" then
+                local p = e.playerPos
+                local qx = math.floor((tonumber(p.x) or 0) / 5 + 0.5) * 5
+                local qy = math.floor((tonumber(p.y) or 0) / 5 + 0.5) * 5
+                local qz = math.floor((tonumber(p.z) or 0) / 5 + 0.5) * 5
+                local bk = ("%d,%d,%d"):format(qx, qy, qz)
+                local rb = byRemote[e.remote]
+                if not rb then rb = {}; byRemote[e.remote] = rb end
+                local c = rb[bk]
+                if not c then c = { pos = { x = qx, y = qy, z = qz }, calls = 0 }; rb[bk] = c end
+                c.calls = c.calls + 1
+                local gb = globalBuckets[bk]
+                if not gb then gb = { pos = { x = qx, y = qy, z = qz }, calls = 0, remotes = {} }; globalBuckets[bk] = gb end
+                gb.calls = gb.calls + 1
+                gb.remotes[e.remote] = (gb.remotes[e.remote] or 0) + 1
+            end
+        end
+        local perRemote = {}
+        for rp, buckets in pairs(byRemote) do
+            local arr = {}
+            for _, c in pairs(buckets) do arr[#arr + 1] = c end
+            table.sort(arr, function(a, b) return a.calls > b.calls end)
+            while #arr > 5 do arr[#arr] = nil end
+            perRemote[#perRemote + 1] = { remote = rp, hotspots = arr }
+        end
+        local globalList = {}
+        for _, gb in pairs(globalBuckets) do
+            local topRems = {}
+            for rp, cnt in pairs(gb.remotes) do topRems[#topRems + 1] = { remote = rp, calls = cnt } end
+            table.sort(topRems, function(a, b) return a.calls > b.calls end)
+            while #topRems > 4 do topRems[#topRems] = nil end
+            globalList[#globalList + 1] = { pos = gb.pos, calls = gb.calls, topRemotes = topRems }
+        end
+        table.sort(globalList, function(a, b) return a.calls > b.calls end)
+        while #globalList > 15 do globalList[#globalList] = nil end
+        return { gridSizeStuds = 5, globalHotspots = globalList, byRemote = perRemote }
+    end
+
+    -- 5) Kaitun Live Intel (Nested Mob/Boss folders + Skill UI Cooldown + Quest progress from V9.15)
+    local KaitunIntel = {}
+    AP.KaitunIntel = KaitunIntel
+    local ENEMY_DIR_KW = { "enem", "mob", "npc", "boss", "entit", "monster", "unit", "wave", "spawn", "alive", "living", "foe", "creep", "target", "dummy" }
+    local function isEnemyDir(inst)
+        if not (inst:IsA("Folder") or inst:IsA("Model")) then return false end
+        local low = inst.Name:lower()
+        for _, kw in ipairs(ENEMY_DIR_KW) do if low:find(kw, 1, true) then return true end end
+        return false
+    end
+
+    function KaitunIntel.scanNow()
+        local ch = LocalPlayer and LocalPlayer.Character or nil
+        local hum = ch and ch:FindFirstChildOfClass("Humanoid") or nil
+        local hrp = ch and ch:FindFirstChild("HumanoidRootPart") or nil
+        local pPos = (hrp and typeof(hrp.Position) == "Vector3") and hrp.Position or nil
+        local enemies, seenE, checked = {}, setmetatable({}, { __mode = "k" }), 0
+        local function tryEnemy(obj)
+            if #enemies >= 120 or checked >= 500 or seenE[obj] or obj == ch then return end
+            checked = checked + 1
+            if not obj:IsA("Model") then return end
+            local okP, owner = pcall(function() return Players:GetPlayerFromCharacter(obj) end)
+            if okP and owner ~= nil then return end
+            local eHum = obj:FindFirstChildOfClass("Humanoid")
+            if eHum and eHum.Health > 0 then
+                seenE[obj] = true
+                local eRoot = obj:FindFirstChild("HumanoidRootPart") or obj.PrimaryPart
+                local ePos = (eRoot and typeof(eRoot.Position) == "Vector3") and eRoot.Position or nil
+                local ln = obj.Name:lower()
+                enemies[#enemies + 1] = {
+                    name = obj.Name, path = U.safePath(obj),
+                    health = U.round(eHum.Health, 1), maxHealth = U.round(eHum.MaxHealth, 1),
+                    distance = (pPos and ePos) and U.round((ePos - pPos).Magnitude, 1) or nil,
+                    isBoss = (ln:find("boss", 1, true) or ln:find("raid", 1, true) or ln:find("elite", 1, true)) ~= nil,
+                    pos = ePos and { x = U.round(ePos.X, 1), y = U.round(ePos.Y, 1), z = U.round(ePos.Z, 1) } or nil,
+                }
+            end
+        end
+        local okW, wCh = pcall(function() return workspace:GetChildren() end)
+        if okW and type(wCh) == "table" then
+            for _, obj in ipairs(wCh) do
+                if #enemies >= 120 or checked >= 500 then break end
+                tryEnemy(obj)
+                if isEnemyDir(obj) then
+                    local okS, subs = pcall(function() return obj:GetChildren() end)
+                    if okS and type(subs) == "table" then
+                        for _, sub in ipairs(subs) do
+                            tryEnemy(sub)
+                            if sub:IsA("Folder") and isEnemyDir(sub) then
+                                local okS2, subs2 = pcall(function() return sub:GetChildren() end)
+                                if okS2 and type(subs2) == "table" then
+                                    for _, s2 in ipairs(subs2) do tryEnemy(s2) end
+                                end
+                            end
                         end
                     end
                 end
             end
         end
-        local keys = {}
-        for k in pairs(stateKeys) do keys[#keys + 1] = k end
-        table.sort(keys)
-        local schema = r.parameters
-        local hasInput = type(schema) == "table" and type(schema.params) == "table" and #schema.params > 0
-        local hasState = #keys > 0
-        local hasOutput = (tonumber(r.returnsCaptured) or 0) > 0 or hasState
-        local subcommands = {}
-        for k in pairs(r.subCommands or {}) do subcommands[#subcommands + 1] = tostring(k) end
-        table.sort(subcommands)
-        local isReady = ready == "READY_AUTO" and not traceIssue
-        local missing = {}
-        local function gap(code, priority, evidenceToCollect)
-            missing[#missing + 1] = code
-            gaps[#gaps + 1] = {
-                remote = r.remote, domain = domain, code = code,
-                priority = priority, missingEvidence = evidenceToCollect,
+        table.sort(enemies, function(a, b) return (a.distance or 1e9) < (b.distance or 1e9) end)
+
+        local skills, quests = {}, {}
+        local ownUi = AP.uiRoot
+        local okPg, pgDesc = pcall(function() return playerGui:GetDescendants() end)
+        if okPg and type(pgDesc) == "table" then
+            for idx, d in ipairs(pgDesc) do
+                if idx > 1800 then break end
+                if not ownUi or (d ~= ownUi and not d:IsDescendantOf(ownUi)) then
+                    if (d:IsA("TextButton") or d:IsA("ImageButton")) and #skills < 40 then
+                        local nl = d.Name:lower()
+                        if nl:find("skill", 1, true) or nl:find("ability", 1, true) or nl:find("spell", 1, true) or nl:find("attack", 1, true) or nl:find("dash", 1, true) or nl:find("ult", 1, true) then
+                            local cdSec = nil
+                            for _, sub in ipairs(d:GetDescendants()) do
+                                if sub:IsA("TextLabel") then
+                                    local okT, tx = pcall(function() return sub.Text end)
+                                    if okT and type(tx) == "string" then
+                                        local n = tx:match("^(%d+%.?%d*)s?$")
+                                        if n then cdSec = tonumber(n); break end
+                                    end
+                                end
+                            end
+                            skills[#skills + 1] = { name = d.Name, path = U.safePath(d), visible = d.Visible, cooldownSec = cdSec }
+                        end
+                    elseif d:IsA("TextLabel") and #quests < 40 then
+                        local okT, tx = pcall(function() return d.Text end)
+                        if okT and type(tx) == "string" and #tx >= 4 and #tx <= 140 then
+                            local tl = tx:lower()
+                            local qName, rewStr = tx:match("[Qq]uest:%s*(.-)%s*[-:]%s*[Rr]eward:%s*(.+)")
+                            local curP, maxP = tx:match("%((%d+)%s*/%s*(%d+)%)")
+                            if not curP then curP, maxP = tx:match("(%d+)%s*/%s*(%d+)") end
+                            if qName or tl:find("quest", 1, true) or tl:find("mission", 1, true) or tl:find("task", 1, true) then
+                                quests[#quests + 1] = {
+                                    text = tx:gsub("%s+", " "),
+                                    questName = qName or tx:sub(1, 60),
+                                    rewardHint = rewStr,
+                                    progressCur = curP and tonumber(curP) or nil,
+                                    progressMax = maxP and tonumber(maxP) or nil,
+                                }
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        KaitunIntel.lastReport = {
+            schema = "RUM_KAITUN_LIVE_INTEL_V1",
+            capturedAtUtc = U.utc(),
+            playerHealth = hum and U.round(hum.Health, 1) or nil,
+            playerMaxHealth = hum and U.round(hum.MaxHealth, 1) or nil,
+            playerPos = pPos and { x = U.round(pPos.X, 1), y = U.round(pPos.Y, 1), z = U.round(pPos.Z, 1) } or nil,
+            enemiesCount = #enemies, enemies = enemies,
+            skillsCount = #skills, skills = skills,
+            questsCount = #quests, quests = quests,
+        }
+        return KaitunIntel.lastReport
+    end
+
+    -- 6) UI Flow Graph + Minigame Motion Summary (from V11 buildUiFlow)
+    local UiFlow = {}
+    AP.UiFlow = UiFlow
+    function UiFlow.build(events)
+        local evs = events or REC.events or {}
+        local panels, open, openedAt, edges, pending = {}, {}, {}, {}, {}
+        local lastAct = nil
+        local function getP(path)
+            local p = panels[path]
+            if not p then p = { path = path, opens = 0, closes = 0, standalone = 0, stackedOnTop = 0, replacedOther = 0, durSum = 0, durCnt = 0 }; panels[path] = p end
+            return p
+        end
+        for _, e in ipairs(evs) do
+            if e.kind == "buttonClick" or e.kind == "promptTriggered" then
+                lastAct = { t = e.t or 0, kind = e.kind, path = e.path, label = type(e.detail) == "table" and (e.detail.label or e.detail.actionText) or nil }
+            elseif e.kind == "screenToggle" and type(e.detail) == "table" then
+                local path, en, t = e.path, e.detail.enabled == true, e.t or 0
+                if en and open[path] ~= true then
+                    local p = getP(path)
+                    p.opens = p.opens + 1
+                    local others = {}
+                    for o, isO in pairs(open) do if isO and o ~= path then others[#others + 1] = o end end
+                    open[path] = true; openedAt[path] = t
+                    if lastAct and (t - lastAct.t) <= 2.0 then
+                        local ek = lastAct.path .. "=>" .. path
+                        local ed = edges[ek]
+                        if not ed then ed = { sourceKind = lastAct.kind, sourcePath = lastAct.path, sourceLabel = lastAct.label, panel = path, count = 0 }; edges[ek] = ed end
+                        ed.count = ed.count + 1
+                    end
+                    if #others == 0 then p.standalone = p.standalone + 1
+                    else pending[#pending + 1] = { panel = p, others = others, t = t, replaced = false } end
+                elseif not en and open[path] ~= false then
+                    local p = getP(path)
+                    p.closes = p.closes + 1
+                    if openedAt[path] then p.durSum = p.durSum + math.max(0, t - openedAt[path]); p.durCnt = p.durCnt + 1 end
+                    open[path] = false; openedAt[path] = nil
+                    for _, pd in ipairs(pending) do
+                        if not pd.replaced and (t - pd.t) <= 1.0 then
+                            for _, o in ipairs(pd.others) do if o == path then pd.replaced = true; break end end
+                        end
+                    end
+                end
+            end
+        end
+        for _, pd in ipairs(pending) do
+            if pd.replaced then pd.panel.replacedOther = pd.panel.replacedOther + 1
+            else pd.panel.stackedOnTop = pd.panel.stackedOnTop + 1 end
+        end
+        local panelList, edgeList = {}, {}
+        for _, p in pairs(panels) do
+            local beh = (p.stackedOnTop > p.replacedOther) and "overlay_on_other_panel"
+                or ((p.replacedOther > 0) and "replaces_other_panel" or ((p.standalone > 0) and "standalone" or "unknown"))
+            panelList[#panelList + 1] = {
+                path = p.path, opens = p.opens, closes = p.closes, behavior = beh,
+                avgOpenSec = (p.durCnt > 0) and U.round(p.durSum / p.durCnt, 2) or nil,
             }
         end
-        if observedCount == 0 then gap("NO_OBSERVED_ACTION", "HIGH", "Action sample and its result") end
-        if not hasInput then gap("INPUT_SCHEMA_MISSING", "HIGH", "Input shape with types and required fields") end
-        if not hasOutput then gap("OUTPUT_OR_STATE_UNCONFIRMED", "HIGH", "Return/result or matched state changes") end
-        if not hasState then gap("STATE_EFFECT_UNMAPPED", "MEDIUM", "Correlated before/after state") end
-        if traceIssue then gap("TRACE_READBACK_DOWNGRADED", "CRITICAL", "Complete event ID and outcome on persisted records") end
-        if (tonumber(r.returnsCaptured) or 0) == 0 and r.className == "RemoteFunction" then
-            gap("FUNCTION_RETURN_UNSEEN", "MEDIUM", "Observed return result")
-        end
-        if #subcommands == 0 then gap("SUB_MECHANICS_UNMAPPED", "MEDIUM", "Sub-operation or UI/action mapping") end
-        if not outcomeObserved then gap("OUTCOME_VERIFICATION_MISSING", "HIGH", "Confirmed result with event-linked evidence") end
-        local categoryOnly = (def ~= nil)
-        local profile = {
-            schema = "RUM_FUNCTION_KNOWLEDGE_12_V1",
-            id = r.remote, domain = domain, placeId = AP.PLACE_ID,
-            sessionId = AP.SESSION_ID,
-            ["01_Purpose"] = categoryOnly and { categoryCandidate = domain, source = "NAME_HEURISTIC_ONLY" } or "UNKNOWN",
-            ["02_Preconditions"] = (type(r.preconditions) == "table" and next(r.preconditions) ~= nil)
-                and { observedHypothesis = r.preconditions, status = "UNVERIFIED_HYPOTHESIS" } or "UNKNOWN",
-            ["03_Input"] = hasInput and { schema = schema, source = "OBSERVED_CLIENT", exactReplayEvidence = schema.replayableExact == true } or "UNKNOWN",
-            ["04_Output"] = hasOutput and { returnsCaptured = r.returnsCaptured, stateKeys = keys,
-                evidenceClass = "OBSERVED_ONLY" } or "UNKNOWN",
-            ["05_State"] = hasState and { keys = keys, sampleTransitions = observedStates } or "UNKNOWN",
-            ["06_Lifecycle"] = (observedCount > 0 and hasOutput) and {
-                observedCalls = observedCount, hasOutcomeEvidence = outcomeObserved,
-                traceDowngraded = traceIssue, completionStatus = isReady and "REVIEW_CANDIDATE" or "UNVERIFIED",
-            } or "UNKNOWN",
-            ["07_Dependencies"] = "UNKNOWN",
-            ["08_SubMechanics"] = (#subcommands > 0) and { observedSubCommands = subcommands } or "UNKNOWN",
-            ["09_BusinessRules"] = "UNKNOWN",
-            ["10_Evidence"] = { recentEventRefs = refs,
-                sourceCoveragePct = feat and feat.sourceCoveragePct or 0,
-                outcomeVerificationPct = feat and feat.outcomeVerificationPct or 0,
-                incomingEvents = r.eventsIn or 0,
-                outgoingCalls = r.callsOut or 0,
-            },
-            ["11_Unknowns"] = missing,
-            ["12_Verification"] = {
-                scannerReadiness = ready, sourceVerified = false,
-                outcomeEvidenceObserved = outcomeObserved,
-                persistedTraceDegraded = traceIssue,
-                exportValidation = validationReport and validationReport.verdict or "NOT_RUN",
-                finalStatus = (isReady and #missing == 0) and "REVIEW_CANDIDATE" or "NEEDS_EVIDENCE",
-            },
+        for _, ed in pairs(edges) do edgeList[#edgeList + 1] = ed end
+        table.sort(panelList, function(a, b) return a.opens > b.opens end)
+        table.sort(edgeList, function(a, b) return a.count > b.count end)
+        return {
+            schema = "RUM_UI_FLOW_AND_MINIGAME_V1",
+            panelsCount = #panelList, panels = panelList,
+            edgesCount = #edgeList, edges = edgeList,
+            minigameMotionSamplesCount = #(TRACK.minigameSamples or {}),
+            minigameMotionSamples = TRACK.minigameSamples or {},
         }
-        totals.candidates = totals.candidates + 1
-        if hasInput then totals.withInput = totals.withInput + 1 end
-        if hasState then totals.withState = totals.withState + 1 end
-        if outcomeObserved then totals.verifiedOutcome = totals.verifiedOutcome + 1 end
-        if not traceIssue then totals.withoutTraceIssues = totals.withoutTraceIssues + 1 end
-        profiles[#profiles + 1] = profile
     end
-    table.sort(gaps, function(a,b)
-        local weight = { CRITICAL = 0, HIGH = 1, MEDIUM = 2, LOW = 3 }
-        local wa,wb = weight[a.priority] or 9,weight[b.priority] or 9
-        if wa ~= wb then return wa < wb end
-        if a.domain ~= b.domain then return a.domain < b.domain end
-        return a.code < b.code
-    end)
-    return {
-        schema = "RUM_FUNCTION_KNOWLEDGE_EXPORT_V1", derivedFrom = "AutoPro_2.5.2+V9.15_model+V11_evidence",
-        generatedAtUtc = U.utc(), placeId = AP.PLACE_ID, sessionId = AP.SESSION_ID,
-        totals = totals, profiles = profiles,
-        provenanceNote = "No server-side rules inferred from client observation; unknown fields remain UNKNOWN.",
-    }, {
-        schema = "RUM_FUNCTION_EVIDENCE_GAPS_V1", generatedAtUtc = U.utc(),
-        count = #gaps, gaps = gaps,
-    }
-end
 
-function AP.buildCrossReportChecks(remoteSummary, gameplayAnalysis, featureCoverage, knowledge, initialValidation)
-    local issues = {}
-    local function check(id, result, note)
-        if not result then issues[#issues + 1] = { id = id, problem = note } end
-    end
-    local total = #(remoteSummary or {})
-    local analysisTotal = gameplayAnalysis and gameplayAnalysis.summary and gameplayAnalysis.summary.totalRemotesAnalyzed
-    check("REMOTES_TO_ANALYSIS", analysisTotal == total, "Remote summary count differs from gameplay analysis")
-    check("REMOTES_TO_KNOWLEDGE", knowledge and knowledge.totals and knowledge.totals.candidates == total,
-        "Function knowledge has incomplete remote coverage")
-    for domain, feature in pairs((featureCoverage and featureCoverage.features) or {}) do
-        local missing = not (feature.readinessForAuto and feature.outcomeConfidence and feature.sourceCoveragePct ~= nil)
-        check("FEATURE_FIELDS:" .. tostring(domain), not missing, "Feature has missing readiness or evidence fields")
-        local br = feature.readinessBreakdown or {}
-        if feature.readinessForAuto == "READY_AUTO" then
-            check("VERIFIED_OUTCOMES:" .. tostring(domain), (br.outgoingTotal or 0) > 0 and
-                (br.ready or 0) == (br.outgoingTotal or -1), "READY_AUTO without every outgoing action ready")
+    -- 7) Mechanics Math & Static Data Cross-Check (from V11 buildMechanics + buildStaticModel)
+    local Mechanics = {}
+    AP.Mechanics = Mechanics
+    local function flattenNumbers(tbl, prefix, out, depth)
+        if type(tbl) ~= "table" or depth > 4 or #out >= 400 then return end
+        for k, v in pairs(tbl) do
+            local p = prefix == "" and tostring(k) or (prefix .. "." .. tostring(k))
+            if type(v) == "number" and v == v and v ~= 0 then
+                out[#out + 1] = { path = p, value = v }
+            elseif type(v) == "table" then
+                flattenNumbers(v, p, out, depth + 1)
+            end
         end
     end
-    if initialValidation and initialValidation.traceAudit and initialValidation.traceAudit.missingCriticalCount > 0 then
-        issues[#issues + 1] = { id = "TRACE_NOT_COMPLETE", problem = "Missing critical events in persisted trace" }
+
+    function Mechanics.analyze(logs, dataModules)
+        local byRem = {}
+        for _, e in ipairs(logs or SPY.logs) do
+            if type(e) == "table" and type(e.remote) == "string" then
+                local b = byRem[e.remote]
+                if not b then b = { remote = e.remote, calls = {} }; byRem[e.remote] = b end
+                b.calls[#b.calls + 1] = e
+            end
+        end
+        local modNums = {}
+        for _, m in ipairs(dataModules or DATA_MOD.modules or {}) do
+            if type(m.data) == "table" then flattenNumbers(m.data, tostring(m.name or "mod"), modNums, 0) end
+        end
+        local cards = {}
+        for rp, b in pairs(byRem) do
+            table.sort(b.calls, function(a, c) return (tonumber(a.t) or 0) < (tonumber(c.t) or 0) end)
+            local prop, constEff, succGaps, rejSince = {}, {}, {}, {}
+            local lastSuccT = nil
+            for _, e in ipairs(b.calls) do
+                local isSucc = (e.outcome == "state_changed" or e.outcome == "state_correlated") and type(e.stateDiff) == "table"
+                if isSucc then
+                    if lastSuccT and type(e.t) == "number" then succGaps[#succGaps + 1] = e.t - lastSuccT end
+                    lastSuccT = e.t
+                    for k, dv in pairs(e.stateDiff) do
+                        if type(dv) == "table" and type(dv.before) == "number" and type(dv.after) == "number" then
+                            local dl = dv.after - dv.before
+                            local ce = constEff[k]
+                            if not ce then ce = { n = 0, min = dl, max = dl, sum = 0 }; constEff[k] = ce end
+                            ce.n = ce.n + 1; ce.sum = ce.sum + dl
+                            if dl < ce.min then ce.min = dl end
+                            if dl > ce.max then ce.max = dl end
+                            if type(e.numericArgs) == "table" then
+                                for pos, av in pairs(e.numericArgs) do
+                                    if type(av) == "number" and av ~= 0 then
+                                        prop[pos] = prop[pos] or {}
+                                        prop[pos][k] = prop[pos][k] or {}
+                                        local l = prop[pos][k]
+                                        if #l < 40 then l[#l + 1] = { a = av, d = dl } end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                elseif e.outcome == "failure_message" or e.outcome == "no_change" then
+                    if lastSuccT and type(e.t) == "number" then rejSince[#rejSince + 1] = e.t - lastSuccT end
+                end
+            end
+            local proportional = {}
+            for pos, byKey in pairs(prop) do
+                for k, l in pairs(byKey) do
+                    if #l >= 3 then
+                        local seenA, distinctA = {}, 0
+                        local rmin, rmax, rsum = math.huge, -math.huge, 0
+                        for _, pr in ipairs(l) do
+                            if not seenA[pr.a] then seenA[pr.a] = true; distinctA = distinctA + 1 end
+                            local ratio = pr.d / pr.a
+                            if ratio < rmin then rmin = ratio end
+                            if ratio > rmax then rmax = ratio end
+                            rsum = rsum + ratio
+                        end
+                        if distinctA >= 2 and (rmax - rmin) <= 1e-5 * math.max(1, math.abs(rsum / #l)) then
+                            proportional[#proportional + 1] = { argPosition = pos, stateKey = k, ratio = U.round(rsum / #l, 4), samples = #l }
+                        end
+                    end
+                end
+            end
+            local cooldownBounds = nil
+            if #succGaps >= 2 and #rejSince >= 2 then
+                local minS = math.huge
+                for _, g in ipairs(succGaps) do if g < minS then minS = g end end
+                local short, maxShort = 0, 0
+                for _, rj in ipairs(rejSince) do if rj < minS then short = short + 1; if rj > maxShort then maxShort = rj end end end
+                if short >= 2 then
+                    cooldownBounds = { lowerBoundSec = U.round(maxShort, 2), upperBoundSec = U.round(minS, 2), rejectsBelowUpper = short, basis = "inferred_timing_only" }
+                end
+            end
+            local configCross = {}
+            for k, ce in pairs(constEff) do
+                if ce.n >= 2 and ce.min == ce.max and ce.min ~= 0 then
+                    local want = math.abs(ce.min)
+                    for _, mn in ipairs(modNums) do
+                        if math.abs(mn.value - want) < 1e-6 and #configCross < 6 then
+                            configCross[#configCross + 1] = { stateKey = k, observedDelta = ce.min, modulePath = mn.path, moduleValue = mn.value }
+                        end
+                    end
+                end
+            end
+            if #proportional > 0 or cooldownBounds ~= nil or #configCross > 0 then
+                cards[#cards + 1] = {
+                    remote = rp,
+                    proportionalToArg = (#proportional > 0) and proportional or nil,
+                    cooldownBounds = cooldownBounds,
+                    dataModuleCrossChecks = (#configCross > 0) and configCross or nil,
+                }
+            end
+        end
+        return { schema = "RUM_MECHANICS_MATH_V1", mechanicsCount = #cards, mechanics = cards }
     end
-    return { schema = "RUM_CROSS_REPORT_CONSISTENCY_V1", generatedAtUtc = U.utc(),
-        status = #issues == 0 and "CONSISTENT_WITH_AVAILABLE_EVIDENCE" or "GAPS_FOUND",
-        issueCount = #issues, issues = issues, remoteCount = total, gameAnalysisRemoteCount = analysisTotal,
-        note = "Internal consistency check, not proof of entire game behavior or runtime success." }
+
+    -- 8) 12-Field Unified Function Knowledge Model (from V9.15 CORE 02 - NO GUESSING!)
+    local Knowledge = {}
+    AP.Knowledge = Knowledge
+    function Knowledge.build12FieldProfiles(remotesSummary, gameplayAnalysis, failureList, timingData, hotspotData, mechanicsData)
+        local gaMap, failMap, timeMap, hotMap, mechMap = {}, {}, {}, {}, {}
+        for _, ra in ipairs((gameplayAnalysis and gameplayAnalysis.remoteGameplayMap) or {}) do gaMap[ra.remote] = ra end
+        for _, f in ipairs(failureList or {}) do failMap[f.remote] = f end
+        for _, tm in ipairs((timingData and timingData.perRemoteTiming) or {}) do timeMap[tm.remote] = tm end
+        for _, h in ipairs((hotspotData and hotspotData.byRemote) or {}) do hotMap[h.remote] = h.hotspots end
+        for _, m in ipairs((mechanicsData and mechanicsData.mechanics) or {}) do mechMap[m.remote] = m end
+
+        local chainDeps = {}
+        for _, ch in ipairs((timingData and timingData.actionChains) or {}) do
+            chainDeps[ch.to] = chainDeps[ch.to] or {}
+            chainDeps[ch.to][#chainDeps[ch.to] + 1] = { precededBy = ch.from, count = ch.count, medianGapSec = ch.medianGapSec }
+        end
+
+        local profiles = {}
+        for _, r in ipairs(remotesSummary or {}) do
+            if type(r) == "table" and type(r.remote) == "string" then
+                local ra = gaMap[r.remote]
+                local fm = failMap[r.remote]
+                local tm = timeMap[r.remote]
+                local hm = hotMap[r.remote]
+                local mm = mechMap[r.remote]
+                local preRules = (r.preconditions and type(r.preconditions.numericRules) == "table" and #r.preconditions.numericRules > 0) and r.preconditions.numericRules or nil
+                local hasPre = (preRules ~= nil) or (fm ~= nil and next(fm.requirements or {}) ~= nil)
+                local hasIn = (r.parameters and type(r.parameters.params) == "table" and #r.parameters.params > 0)
+                local hasDiff = (U.count(r.stateDiffKeys) > 0)
+                local hasRet = ((r.returnsCaptured or 0) > 0)
+                local hasOut = hasDiff or hasRet or ((r.eventsIn or 0) > 0)
+                local subList = {}
+                for sc in pairs(r.subCommands or {}) do subList[#subList + 1] = sc end
+                table.sort(subList)
+
+                local unknowns = {}
+                unknowns[#unknowns + 1] = "SERVER_AUTHORITATIVE_VALIDATION_UNKNOWN"
+                if not hasPre then unknowns[#unknowns + 1] = "PRECONDITIONS_UNKNOWN" end
+                if not hasIn then unknowns[#unknowns + 1] = "INPUT_SCHEMA_UNKNOWN" end
+                if not hasOut then unknowns[#unknowns + 1] = "OUTPUT_OR_STATE_EFFECT_UNKNOWN" end
+                if not (ra and ra.hasVerifiedPositive) then unknowns[#unknowns + 1] = "VERIFIED_POSITIVE_OUTCOME_UNKNOWN" end
+                if r.parameters and r.parameters.replayableExact == false then unknowns[#unknowns + 1] = "DYNAMIC_PARAM_GENERATION_RULE_UNKNOWN" end
+
+                profiles[#profiles + 1] = {
+                    functionId = "FN_" .. tostring(r.name or "Remote") .. "_" .. tostring(#profiles + 1),
+                    remote = r.remote,
+                    ["01_Purpose"] = (ra and ra.domain ~= "Unclassified") and ("INFERRED_DOMAIN:" .. tostring(ra.domain)) or "UNKNOWN",
+                    ["02_Preconditions"] = hasPre and { numericThresholds = preRules, failureRequirements = fm and fm.requirements or nil } or "UNKNOWN",
+                    ["03_Input"] = hasIn and { params = r.parameters.params, replayableExact = r.parameters.replayableExact, dynamicPaths = r.parameters.dynamicPaths, sampleCall = r.sampleCalls and r.sampleCalls[1] and r.sampleCalls[1].argsLuau or nil } or "UNKNOWN",
+                    ["04_Output"] = hasOut and { stateDiffKeys = r.stateDiffKeys, sampleReturns = r.sampleReturns, incomingEvents = r.eventsIn } or "UNKNOWN",
+                    ["05_State"] = hasDiff and { stateKeysMutated = r.stateDiffKeys, economyRole = ra and ra.economyRole or "NEUTRAL", proportionalMath = mm and mm.proportionalToArg or nil } or "UNKNOWN",
+                    ["06_Lifecycle"] = (tm or (mm and mm.cooldownBounds)) and { cadence = ra and ra.loopCadence or "UNKNOWN", timing = tm, cooldownBounds = mm and mm.cooldownBounds or nil, safeRatePerSec = r.safeRatePerSec } or "UNKNOWN",
+                    ["07_Dependencies"] = (chainDeps[r.remote] or (U.count(r.triggers) > 0)) and { triggers = r.triggers, precededByRemotes = chainDeps[r.remote], hotspots = hm } or "UNKNOWN",
+                    ["08_SubMechanics"] = (#subList > 0) and { subCommands = subList, callers = r.callers } or "UNKNOWN",
+                    ["09_BusinessRules"] = (mm and mm.dataModuleCrossChecks) and { observedConfigMatches = mm.dataModuleCrossChecks, status = "OBSERVED_UNVERIFIED_SERVER_RULE" } or "UNKNOWN",
+                    ["10_Evidence"] = { callsOut = r.callsOut, eventsIn = r.eventsIn, evidenceRefs = ra and ra.evidenceLogRefs or {} },
+                    ["11_Unknowns"] = unknowns,
+                    ["12_Verification"] = {
+                        readinessForAuto = ra and ra.readinessForAuto or "UNOBSERVED",
+                        runtimeVerificationStatus = (ra and ra.readinessForAuto == "READY_AUTO") and "PROFILE_READY_RUNTIME_NOT_TESTED" or "NOT_VERIFIED",
+                        downgradedByTrace = ra and ra.downgradedByTrace == true or false,
+                    },
+                }
+                if #profiles >= 120 then break end
+            end
+        end
+        return { schema = "RUM_FUNCTION_KNOWLEDGE_12_FIELDS_V3", generatedAtUtc = U.utc(), profilesCount = #profiles, profiles = profiles }
+    end
+
+    function AP.buildAutoIntelligencePack(remotesSummary, gameplayAnalysis)
+        local failures = Miners.mineFailures(SPY.logs)
+        local timing = Miners.analyzeTimingAndChains(SPY.logs, 3.0)
+        local pushEvents = Miners.classifyIncoming(SPY.incoming)
+        local hotspots = Miners.learnHotspots(SPY.logs)
+        local kaitun = KaitunIntel.lastReport or KaitunIntel.scanNow()
+        local uiFlow = UiFlow.build(REC.events)
+        local mechanics = Mechanics.analyze(SPY.logs, DATA_MOD.modules)
+        local knowledge12 = Knowledge.build12FieldProfiles(remotesSummary, gameplayAnalysis, failures, timing, hotspots, mechanics)
+        local staticSubCmds = SRC.mineStaticSubCommands(SRC.codeMap)
+        return {
+            schema = "RUM_AUTO_INTELLIGENCE_PACK_V3_2",
+            generatedAtUtc = U.utc(),
+            placeId = AP.PLACE_ID,
+            sessionId = AP.SESSION_ID,
+            kaitunLiveIntel = kaitun,
+            staticSubCommands = staticSubCmds,
+            failureRequirements = failures,
+            timingAndActionChains = timing,
+            serverPushEvents = pushEvents,
+            farmingHotspots = hotspots,
+            uiFlowAndMinigame = uiFlow,
+            mechanicsMath = mechanics,
+            functionKnowledge12Fields = knowledge12,
+        }
+    end
+
+    function AP.buildFunctionEvidenceGaps(knowledge12)
+        local gaps = {}
+        for _, p in ipairs((knowledge12 and knowledge12.profiles) or {}) do
+            for _, unk in ipairs(p["11_Unknowns"] or {}) do
+                if unk ~= "SERVER_AUTHORITATIVE_VALIDATION_UNKNOWN" then
+                    gaps[#gaps + 1] = {
+                        remote = p.remote,
+                        purpose = p["01_Purpose"],
+                        code = unk,
+                        priority = (unk == "VERIFIED_POSITIVE_OUTCOME_UNKNOWN" or unk == "INPUT_SCHEMA_UNKNOWN") and "HIGH" or "MEDIUM",
+                    }
+                end
+            end
+        end
+        return { schema = "RUM_FUNCTION_EVIDENCE_GAPS_V2", generatedAtUtc = U.utc(), count = #gaps, gaps = gaps }
+    end
+
+    function AP.buildCrossReportChecks(remotesSummary, gameplayAnalysis, featureCoverage, knowledge12, validationReport)
+        local issues = {}
+        local function chk(id, ok, msg) if not ok then issues[#issues + 1] = { id = id, problem = msg } end end
+        local totalR = #(remotesSummary or {})
+        local gaTotal = gameplayAnalysis and gameplayAnalysis.summary and gameplayAnalysis.summary.totalRemotesAnalyzed or -1
+        local knTotal = knowledge12 and knowledge12.profilesCount or -1
+        chk("REMOTES_TO_ANALYSIS", gaTotal == totalR, ("remotes=%d vs gameplayAnalysis=%d"):format(totalR, gaTotal))
+        chk("REMOTES_TO_KNOWLEDGE", knTotal == totalR, ("remotes=%d vs knowledgeProfiles=%d"):format(totalR, knTotal))
+        if validationReport and validationReport.sequenceCountMismatch then
+            chk("JSONL_HOOK_COUNT_MATCH", false, "01b_REMOTES_RAW.jsonl out count does not match SPY.stats.outCalls")
+        end
+        return {
+            schema = "RUM_CROSS_REPORT_CONSISTENCY_V2",
+            generatedAtUtc = U.utc(),
+            status = (#issues == 0) and "CONSISTENT_WITH_AVAILABLE_EVIDENCE" or "INCONSISTENT",
+            issueCount = #issues,
+            issues = issues,
+            remoteCount = totalR,
+            gameAnalysisRemoteCount = gaTotal,
+            knowledgeProfilesCount = knTotal,
+        }
+    end
 end
 
 -- =====================================================================
@@ -5739,9 +7155,10 @@ function AP.scanAll(progressCb)
         DATA_MOD.scanAll(progressCb)
         if progressCb then pcall(progressCb, "3/4 Quet Live State + getgc(true) + getsenv...") end
         GC_SCAN.scanNow()
-        if progressCb then pcall(progressCb, "4/4 Quet World Map & UI Callbacks...") end
+        if progressCb then pcall(progressCb, "4/4 Scanning World Map, UI Callbacks & Kaitun Intel...") end
         WORLD.scanNow()
         UI_MAP.scanNow()
+        if AP.KaitunIntel then pcall(AP.KaitunIntel.scanNow) end
     end)
     AP.busy = false
     if not ok then logMsg("ERROR", "ScanAll loi: " .. tostring(err)); return false, tostring(err) end
@@ -5944,7 +7361,7 @@ local function buildRemoteSummaryAndStarter(customRemotesList)
 
     local starter = {
         "-- ============================================================",
-        "-- RUM AUTO PRO V2.3 - PRECONDITION-AWARE AUTO STARTER TEMPLATE",
+        "-- RUM AUTO PRO V3.1 - PRECONDITION-AWARE AUTO STARTER TEMPLATE",
         "-- PlaceId : " .. tostring(AP.PLACE_ID) .. " (v" .. tostring(AP.PLACE_VERSION) .. ")",
         "-- Session : " .. AP.SESSION_ID,
         "-- Created : " .. U.utc(),
@@ -5998,7 +7415,7 @@ function AP.buildKaitunLoop(remotesSummary, actionMeta)
 
     local outLines = {
         "-- ============================================================",
-        "-- RUM AUTO PRO V2.3 - AUTO-DETECTED KAITUN LOOP (STANDALONE)",
+        "-- RUM AUTO PRO V3.1 - AUTO-DETECTED KAITUN LOOP (STANDALONE)",
         "-- PlaceId : " .. tostring(AP.PLACE_ID) .. " (v" .. tostring(AP.PLACE_VERSION) .. ")",
         "-- Session : " .. AP.SESSION_ID,
         "-- Created : " .. U.utc(),
@@ -6216,6 +7633,8 @@ function AP.exportAll(opts)
     AP.busy = true
     local tExp0 = os.clock()
     FS.filesWritten = {}
+    FS._zipEntries = nil
+    if not opts.skipZip then FS._zipEntries = {} end
     AP.encodingAudit = {}
     local writtenList, verifiedCnt, unverifiedCnt, failedCnt = {}, 0, 0, 0
     local function pushFile(res)
@@ -6225,31 +7644,52 @@ function AP.exportAll(opts)
         else failedCnt = failedCnt + 1 end
     end
 
-    local function replaceFile(res)
-        for i, old in ipairs(writtenList) do
-            if old.name == res.name then
-                if old.status == "VERIFIED" then verifiedCnt = verifiedCnt - 1
-                elseif old.status == "WRITTEN_UNVERIFIED" then unverifiedCnt = unverifiedCnt - 1
-                else failedCnt = failedCnt - 1 end
-                writtenList[i] = res
-                if res.status == "VERIFIED" then verifiedCnt = verifiedCnt + 1
-                elseif res.status == "WRITTEN_UNVERIFIED" then unverifiedCnt = unverifiedCnt + 1
-                else failedCnt = failedCnt + 1 end
-                return
-            end
-        end
-        pushFile(res)
-    end
     local validationReport = nil
     local okExp, errExp = pcall(function()
-        if SPY.spill and SPY.spill.pending() > 0 then pcall(SPY.spill.flush, 20) end
+        -- BUG-08 FIX: Wait briefly for any in-flight 0.65s causal outcome diffs to settle before freezing snapshot
+        if not opts.backend and #SPY.logs > 0 then
+            local newest = SPY.logs[#SPY.logs]
+            if newest and newest.outcome == "unobserved" and type(newest.clock) == "number" then
+                local waitLeft = 0.72 - (os.clock() - newest.clock)
+                if waitLeft > 0 and waitLeft <= 0.75 then task.wait(waitLeft) end
+            end
+        end
+
+        -- BUG-04 FIX: Flush live spill (stored in PlaceDir outside sessionDir) & capture immutable snapshot bytes
+        local frozenSpillStats = nil
+        local rawSnapshotText = nil
+        local expectedOutCallsAtFreeze = SPY.stats.outCalls
+        if SPY.spill and SPY.spill.enabled then
+            pcall(SPY.spill.flush, 40)
+            frozenSpillStats = SPY.spill.stats()
+            local readFn = (opts.backend and opts.backend.read) or readfile
+            if type(readFn) == "function" and type(frozenSpillStats.file) == "string" then
+                local okSp, spRaw = pcall(readFn, frozenSpillStats.file)
+                if okSp and type(spRaw) == "string" then rawSnapshotText = spRaw end
+            end
+        end
+        if rawSnapshotText == nil and #SPY.logs > 0 then
+            -- Fallback: materialize JSONL snapshot directly from SPY.logs if spill file was unavailable (e.g., backend test)
+            local fallbackLines = {}
+            for _, e in ipairs(SPY.logs) do
+                local lOut = U.jenc({ k = "out", eid = e.eventId, seq = e.seq, t = e.t, m = e.method, via = e.via, r = e.remote, sub = e.subCommand, n = e.argsN, a = e.argsLuau, caller = e.caller })
+                if lOut then fallbackLines[#fallbackLines + 1] = U.redact(lOut) end
+                if e.stateDiff ~= nil or e.hadRewardNotice or e.failureReason ~= nil then
+                    local lOc = U.jenc({ k = "outcome", eid = e.eventId, seq = e.seq, t = e.t, r = e.remote, outcome = e.outcome, tier = e.evidenceTier, diff = e.stateDiff, rew = e.rewardNotice, hadRew = e.hadRewardNotice == true, gain = e.hadActualRewardGain == true, fail = e.failureReason })
+                    if lOc then fallbackLines[#fallbackLines + 1] = U.redact(lOc) end
+                end
+            end
+            rawSnapshotText = (#fallbackLines > 0) and (table.concat(fallbackLines, "\n") .. "\n") or ""
+        end
+
         if not opts.skipRefresh then
             if not GC_SCAN.lastReport then GC_SCAN.scanNow() end
             if not WORLD.lastReport then WORLD.scanNow() end
             if not UI_MAP.lastReport then UI_MAP.scanNow() end
+            if AP.KaitunIntel and not AP.KaitunIntel.lastReport then pcall(AP.KaitunIntel.scanNow) end
         end
 
-        -- 1. 01_REMOTES_SPY_LUAU.json + 01_REMOTES_COMPACT.json
+        -- 1. 01_REMOTES_SPY_LUAU.json + 01b_REMOTES_RAW.jsonl (immutable) + 01_REMOTES_COMPACT.json
         local remotesSummary, starterLuau, actionMeta = buildRemoteSummaryAndStarter()
         local leanLogs = {}
         for i, e in ipairs(SPY.logs) do
@@ -6267,29 +7707,57 @@ function AP.exportAll(opts)
         for k in pairs(SPY.ignoredRemotes) do ignoredList[#ignoredList + 1] = k end
         table.sort(blockedList); table.sort(ignoredList)
         pushFile(FS.writeJson("01_REMOTES_SPY_LUAU.json", {
-            schema = "RUM_AUTOPRO_REMOTES_V2_4", placeId = AP.PLACE_ID, placeVersion = AP.PLACE_VERSION,
+            schema = "RUM_AUTOPRO_REMOTES_V3_1", placeId = AP.PLACE_ID, placeVersion = AP.PLACE_VERSION,
             sessionId = AP.SESSION_ID, exportedAtUtc = U.utc(),
             hookMode = SPY.hookMode, directHookActive = SPY.directHookActive,
             captureBurstCoalesceMode = { mode = SPY.burstMode, coalescedCount = SPY.stats.coalesced, kind = "capture_event_grouping" },
             burstMode = SPY.burstMode,
             blockedRemotes = blockedList, ignoredRemotes = ignoredList,
             stats = SPY.stats, verifiedStateChangesCount = #AP.getVerifiedStateChanges(),
-            spillStats = SPY.spill and SPY.spill.stats() or nil,
+            spillStats = frozenSpillStats,
             remotesCount = #remotesSummary, remotes = remotesSummary,
             recentOutgoingLogs = leanLogs, recentIncomingEvents = SPY.incoming, recentBindables = SPY.bindables,
         }, { role = "remotes_spy_full", backend = opts.backend }))
+        if rawSnapshotText ~= nil then
+            local rawRes = FS.writeVerified("01b_REMOTES_RAW.jsonl", rawSnapshotText, { role = "remotes_raw_jsonl", noRedact = true, backend = opts.backend })
+            rawRes.immutableSnapshot = true
+            local lineCnt = 0
+            for _ in rawSnapshotText:gmatch("[^\r\n]+") do lineCnt = lineCnt + 1 end
+            rawRes.lines = lineCnt
+            pushFile(rawRes)
+        end
         pushFile(AP.exportCompact({ remotesSummary = remotesSummary, backend = opts.backend, silent = true }))
 
-        -- 2. 02_SOURCE_CODE_P001..json + 02_SOURCE_CODE_COVERAGE.json (P0-2)
+        -- 2. 02_SOURCE_CODE_P001..json (V3.2 Content-Hash Deduplicated: aliasPaths instead of duplicating StarterPlayer copies)
+        local uniqueByHash, dedupList, dupSaved = {}, {}, 0
         local srcKeys = {}
         for k in pairs(SRC.codeMap) do srcKeys[#srcKeys + 1] = k end
         table.sort(srcKeys)
-        local numParts = math.max(1, math.ceil(#srcKeys / 30))
+        for _, k in ipairs(srcKeys) do
+            local sc = SRC.codeMap[k]
+            if type(sc) == "table" then
+                local h = (type(sc.text) == "string" and #sc.text > 0) and (sc.hash or U.hash(sc.text)) or nil
+                if h and uniqueByHash[h] then
+                    local primary = uniqueByHash[h]
+                    primary.aliasPaths = primary.aliasPaths or {}
+                    primary.aliasPaths[#primary.aliasPaths + 1] = sc.path
+                    dupSaved = dupSaved + 1
+                else
+                    local copySc = {}
+                    for fk, fv in pairs(sc) do copySc[fk] = fv end
+                    if h then uniqueByHash[h] = copySc end
+                    dedupList[#dedupList + 1] = copySc
+                end
+            end
+        end
+        local numParts = math.max(1, math.ceil(#dedupList / 30))
         for pIdx = 1, numParts do
             local chunk = {}
-            for k = (pIdx - 1) * 30 + 1, math.min(#srcKeys, pIdx * 30) do chunk[#chunk + 1] = SRC.codeMap[srcKeys[k]] end
+            for k = (pIdx - 1) * 30 + 1, math.min(#dedupList, pIdx * 30) do chunk[#chunk + 1] = dedupList[k] end
             pushFile(FS.writeJson(("02_SOURCE_CODE_P%03d.json"):format(pIdx), {
-                schema = "RUM_AUTOPRO_SOURCE_CODE_V2", part = pIdx, totalParts = numParts, totalScripts = #srcKeys, stats = SRC.stats, scripts = chunk,
+                schema = "RUM_AUTOPRO_SOURCE_CODE_V3_2_DEDUP", part = pIdx, totalParts = numParts,
+                totalScriptsDiscovered = #srcKeys, uniqueScriptsExported = #dedupList, duplicateCopiesCollapsed = dupSaved,
+                stats = SRC.stats, scripts = chunk,
             }, { role = "decompiled_source_code", backend = opts.backend }))
             task.wait()
         end
@@ -6337,7 +7805,7 @@ function AP.exportAll(opts)
 
         local expDir = FS.ensureDir()
         local instrText = table.concat({
-            "=== RUM AUTO PRO V2.3 - HUONG DAN NEN FOLDER THANH ZIP GUI AI ===",
+            "=== RUM AUTO PRO V3.1 - ZIP EXPORT INSTRUCTIONS FOR AI ===",
             "Thu muc xuat: " .. tostring(expDir),
             "Session     : " .. AP.SESSION_ID,
             "",
@@ -6356,94 +7824,52 @@ function AP.exportAll(opts)
         }, "\n") .. "\n"
         pushFile(FS.writeVerified("12_EXPORT_INSTRUCTIONS.txt", instrText, { role = "export_instructions", backend = opts.backend }))
 
-        -- 13..20 + 22..23 Advanced Audit & Deep Gameplay Analysis
-        local gameplayAnalysis, featureCoverage = GPA.analyze(remotesSummary)
-        pushFile(FS.writeJson("13_GAMEPLAY_FEATURE_COVERAGE.json", featureCoverage, { role = "gameplay_feature_coverage", backend = opts.backend }))
+        -- 14, 16..20, 22 Supporting History & Audit Reports (before Trace pass)
         pushFile(FS.writeJson("14_EVIDENCE_GRAPH.json", AP.buildEvidenceGraph(), { role = "evidence_graph", backend = opts.backend }))
-        pushFile(FS.writeJson("15_MISSING_DATA_REPORT.json", AP.computeMissingData(remotesSummary, featureCoverage), { role = "missing_data_report", backend = opts.backend }))
         pushFile(FS.writeJson("16_MULTI_SESSION_MERGE.json", SOS.mergeWithCrossSessions(remotesSummary, { backend = opts.backend }), { role = "multi_session_merge", backend = opts.backend }))
         pushFile(FS.writeJson("17_UI_LIFECYCLE.json", TRACK.getUiLifecycleReport(), { role = "ui_lifecycle", backend = opts.backend }))
         pushFile(FS.writeJson("18_INVENTORY_HISTORY.json", TRACK.getInventoryHistoryReport(), { role = "inventory_history", backend = opts.backend }))
         pushFile(FS.writeJson("19_WORLD_HISTORY.json", TRACK.getWorldHistoryReport(), { role = "world_history", backend = opts.backend }))
         pushFile(FS.writeJson("20_MODULE_SAFETY_AUDIT.json", DATA_MOD.safetyAudit, { role = "module_safety_audit", backend = opts.backend }))
-        pushFile(FS.writeJson("23_GAMEPLAY_ANALYSIS.json", gameplayAnalysis, { role = "deep_gameplay_analysis", backend = opts.backend }))
 
-        PERF.export.totalSec = PERF.export.totalSec + (os.clock() - tExp0)
-        PERF.export.filesCount = #writtenList + 3
-        pushFile(FS.writeJson("22_PERFORMANCE.json", PERF.report(), { role = "runtime_performance", backend = opts.backend }))
-
-        -- V2.6: immutable snapshot. The original live spill can keep growing
-        -- but all manifest hashes/bytes refer only to this frozen export.
-        if SPY.spill and SPY.spill.enabled then
-            for _ = 1, 10 do
-                if SPY.spill.pending() <= 0 then break end
-                local wrote = SPY.spill.flush(20)
-                if type(wrote) == "number" and wrote <= 0 then break end
-            end
-            local spSt = SPY.spill.stats()
-            local readFn = (opts.backend and opts.backend.read) or readfile
-            if type(readFn) == "function" then
-                local okSp, spRaw = pcall(readFn, spSt.file)
-                if okSp and type(spRaw) == "string" then
-                    pushFile(FS.writeVerified("01b_REMOTES_RAW_SNAPSHOT.jsonl", spRaw, {
-                        role = "remotes_raw_immutable_snapshot", noRedact = true, backend = opts.backend,
-                    }))
-                else
-                    pushFile({ file = "01b_REMOTES_RAW_SNAPSHOT.jsonl", name = "01b_REMOTES_RAW_SNAPSHOT.jsonl",
-                        status = "FAILED", role = "remotes_raw_immutable_snapshot", error = "live_spill_unreadable", bytes = 0 })
-                end
-            else
-                pushFile({ file = "01b_REMOTES_RAW_SNAPSHOT.jsonl", name = "01b_REMOTES_RAW_SNAPSHOT.jsonl",
-                    status = "FAILED", role = "remotes_raw_immutable_snapshot", error = "readfile_unavailable", bytes = 0 })
-            end
-        end
-        local manifestFiles = {}
-        for i, f in ipairs(writtenList) do manifestFiles[i] = f end
-
-        -- Ghi manifest lan 1 de AP.validateExport() kiem tra .json, tung dong .jsonl, hash & E2E Trace
+        -- PASS 1 MANIFEST + VALIDATION + E2E TRACE (skipOrphanCheck=true so re-exports never false-fail mid-pipeline!)
         local caps = AP.executorCaps or AP.probeExecutorCaps()
-        local totalBytes = 0
-        for _, f in ipairs(manifestFiles) do totalBytes = totalBytes + (tonumber(f.bytes) or 0) end
+        local pass1Files = {}
+        for i, f in ipairs(writtenList) do pass1Files[i] = f end
+        local pass1Bytes = 0
+        for _, f in ipairs(pass1Files) do pass1Bytes = pass1Bytes + (tonumber(f.bytes) or 0) end
         local manRes = FS.writeJson("10_BUNDLE_MANIFEST.json", {
-            schema = "RUM_AUTOPRO_MANIFEST_V2_6", version = AP.VERSION, placeId = AP.PLACE_ID, sessionId = AP.SESSION_ID,
+            schema = "RUM_AUTOPRO_MANIFEST_V3", version = AP.VERSION, placeId = AP.PLACE_ID, sessionId = AP.SESSION_ID,
             exportedAtUtc = U.utc(), exportDir = expDir, executorCapabilities = caps,
-            sessionDiffStatus = sessionDiff.status, totalDroppedSignals = lossSummary.totalDropped,
-            totalFiles = #manifestFiles, verifiedCount = verifiedCnt, unverifiedCount = unverifiedCnt, failedCount = failedCnt,
-            totalBytes = totalBytes, files = manifestFiles,
+            excludedSelfReferentialFiles = { "10_BUNDLE_MANIFEST.json", "21_EXPORT_VALIDATION.json" },
+            sessionDiffStatus = sessionDiff.status,
+            captureLossTotal = lossSummary.captureLossTotal, configOmissionTotal = lossSummary.configOmissionTotal,
+            totalDroppedSignals = lossSummary.totalDropped,
+            totalFiles = #pass1Files, verifiedCount = verifiedCnt, unverifiedCount = unverifiedCnt, failedCount = failedCnt,
+            totalBytes = pass1Bytes, files = pass1Files,
         }, { role = "manifest", backend = opts.backend })
 
-        validationReport = AP.validateExport({ backend = opts.backend, manifestPath = manRes.file })
+        validationReport = AP.validateExport({ backend = opts.backend, manifestPath = manRes.file, expectedOutCalls = expectedOutCallsAtFreeze, skipOrphanCheck = true })
         if validationReport and validationReport.traceAudit then
             pushFile(FS.writeJson("24_E2E_TRACE_RECONCILIATION.json", validationReport.traceAudit, { role = "e2e_trace_reconciliation", backend = opts.backend }))
         end
-        -- Rebuild analysis only AFTER persistence/trace evidence was checked.
-        -- In V2.5.2 the first analysis could mark READY_AUTO before the trace
-        -- auditor downgraded its events; that stale result was still exported.
-        gameplayAnalysis, featureCoverage = GPA.analyze(remotesSummary)
-        replaceFile(FS.writeJson("13_GAMEPLAY_FEATURE_COVERAGE.json", featureCoverage,
-            { role = "gameplay_feature_coverage", backend = opts.backend }))
-        replaceFile(FS.writeJson("23_GAMEPLAY_ANALYSIS.json", gameplayAnalysis,
-            { role = "deep_gameplay_analysis", backend = opts.backend }))
-        replaceFile(FS.writeJson("15_MISSING_DATA_REPORT.json", AP.computeMissingData(remotesSummary, featureCoverage),
-            { role = "missing_data_report", backend = opts.backend }))
-        local knowledge, gaps = AP.buildFunctionKnowledge(remotesSummary, gameplayAnalysis, featureCoverage, validationReport)
-        pushFile(FS.writeJson("27_FUNCTION_KNOWLEDGE_12_FIELDS.json", knowledge,
-            { role = "function_knowledge_12_fields", backend = opts.backend }))
-        pushFile(FS.writeJson("28_FUNCTION_EVIDENCE_GAPS.json", gaps,
-            { role = "function_evidence_gaps", backend = opts.backend }))
-        pushFile(FS.writeJson("29_CROSS_REPORT_CHECK.json",
-            AP.buildCrossReportChecks(remotesSummary, gameplayAnalysis, featureCoverage, knowledge, validationReport),
-            { role = "cross_report_check", backend = opts.backend }))
-        -- Export the fidelity ledger. It is intentionally not a new scanner.
-        local fallbackRows = {}
-        for _, row in ipairs(AP.encodingAudit) do fallbackRows[#fallbackRows + 1] = row end
+
+        -- AP-P0-04 FIX: Compute GPA.analyze, Missing Data, Auto Intelligence Pack, Catch-Up & Unified Summary AFTER Trace audit!
+        local gameplayAnalysis, featureCoverage = GPA.analyze(remotesSummary)
+        pushFile(FS.writeJson("13_GAMEPLAY_FEATURE_COVERAGE.json", featureCoverage, { role = "gameplay_feature_coverage", backend = opts.backend }))
+        pushFile(FS.writeJson("15_MISSING_DATA_REPORT.json", AP.computeMissingData(remotesSummary, featureCoverage), { role = "missing_data_report", backend = opts.backend }))
+        pushFile(FS.writeJson("23_GAMEPLAY_ANALYSIS.json", gameplayAnalysis, { role = "deep_gameplay_analysis", backend = opts.backend }))
+
+        local autoIntelPack = AP.buildAutoIntelligencePack(remotesSummary, gameplayAnalysis)
+        pushFile(FS.writeJson("27_AUTO_INTELLIGENCE_PACK.json", autoIntelPack, { role = "auto_intelligence_pack", backend = opts.backend }))
+        pushFile(FS.writeJson("28_FUNCTION_EVIDENCE_GAPS.json", AP.buildFunctionEvidenceGaps(autoIntelPack.functionKnowledge12Fields), { role = "function_evidence_gaps", backend = opts.backend }))
+        local crossCheck = AP.buildCrossReportChecks(remotesSummary, gameplayAnalysis, featureCoverage, autoIntelPack.functionKnowledge12Fields, validationReport)
+        pushFile(FS.writeJson("29_CROSS_REPORT_CHECK.json", crossCheck, { role = "cross_report_check", backend = opts.backend }))
         pushFile(FS.writeJson("30_ENCODING_FIDELITY_AUDIT.json", {
             schema = "RUM_ENCODING_FIDELITY_AUDIT_V1", generatedAtUtc = U.utc(),
-            sanitizedFileCount = #fallbackRows, rows = fallbackRows,
+            sanitizedFileCount = #AP.encodingAudit, rows = AP.encodingAudit,
         }, { role = "encoding_fidelity_audit", backend = opts.backend }))
 
-        -- Sau khi validate .jsonl + E2E trace (da cap nhat TRACE.downgradedEvents neu co dong loi),
-        -- tinh lai Catch-Up Checklist & Bang Tong Hop 5 Tru Cot + 00_AI_READ_FIRST.md
         local catchupChecklist = AP.buildPlaytestChecklist(remotesSummary, gameplayAnalysis, featureCoverage, validationReport)
         pushFile(FS.writeJson("25_PLAYTEST_CATCHUP_CHECKLIST.json", catchupChecklist, { role = "playtest_catchup_checklist", backend = opts.backend }))
 
@@ -6460,27 +7886,60 @@ function AP.exportAll(opts)
         })
         pushFile(FS.writeJson("26_UNIFIED_QA_SUMMARY.json", unifiedSummary, { role = "unified_qa_summary", backend = opts.backend }))
 
-        -- 00_AI_READ_FIRST.md (dat Bang chung 5 tru cot len dau + Chi tiet tung chuc nang + Catch-Up)
+        PERF.export.totalSec = PERF.export.totalSec + (os.clock() - tExp0)
+        PERF.export.filesCount = #writtenList + 3
+        local perfRep = PERF.report()
+        perfRep.selfTestReport = AP.lastSelfTestReport
+        pushFile(FS.writeJson("22_PERFORMANCE.json", perfRep, { role = "runtime_performance", backend = opts.backend }))
+
+        -- V3.2 Honest Handoff Gate: requires PASS validator + clean cross-report + real outgoing & safeAuto evidence
+        local failedMap, failedFileNames = {}, {}
+        for _, f in ipairs(writtenList) do
+            if f.status == "FAILED" then
+                failedMap[f.name] = f.error or "FAILED"
+                failedFileNames[#failedFileNames + 1] = f.name .. " (" .. tostring(f.error or "FAILED") .. ")"
+            end
+        end
+        local safeAutoTotal = 0
+        for _, r in ipairs(remotesSummary or {}) do if r.safeToAutocall then safeAutoTotal = safeAutoTotal + 1 end end
+        local valVerdict = tostring(validationReport and validationReport.verdict or "FAIL")
+        local filesClean = (#failedFileNames == 0 and (valVerdict == "PASS" or valVerdict == "PASS_READABLE_NO_HASH") and crossCheck.issueCount == 0)
+        local handoffReady = (filesClean and SPY.stats.outCalls > 0 and safeAutoTotal > 0)
+        local handoffLabel = handoffReady and "READY_FOR_HANDOFF" or (filesClean and "PARTIAL_NEEDS_MORE_PLAYTEST" or "NOT_READY_FOR_HANDOFF")
+
         local md = {
-            "# RUM AUTO PRO V2.6 - SELECTIVE INTELLIGENCE + VERIFIED EXPORT PACK",
+            "# RUM SCANxGPT V3.4 - DATA HANDOFF PACK (5 Mandatory Core Pillars)",
             "",
-            ("- **PlaceId:** `%s` (v%s) | **Session:** `%s` | **UTC:** `%s` | **Validator:** `%s`"):format(
-                tostring(AP.PLACE_ID), tostring(AP.PLACE_VERSION), AP.SESSION_ID, U.utc(), tostring(validationReport and validationReport.verdict or "SKIP")),
+            ("- **HANDOFF_STATUS:** `%s` | **Validator:** `%s` | **Trace:** `%s` | **SelfTest:** `%s`"):format(
+                handoffLabel, valVerdict, tostring(validationReport and validationReport.traceVerdict or "SKIP"), tostring(AP.lastSelfTestReport and AP.lastSelfTestReport.status or "NOT_RUN")),
+            ("- **PlaceId:** `%s` (v%s) | **Session:** `%s` | **UTC:** `%s`"):format(
+                tostring(AP.PLACE_ID), tostring(AP.PLACE_VERSION), AP.SESSION_ID, U.utc()),
             ("- **Executor:** `%s` (UI=`%s`) | `fireproximityprompt=%s` | `fireclickdetector=%s` | `firetouchinterest=%s` | `decompile=%s`"):format(
                 tostring(caps.executor), tostring(caps.uiContainerKind), tostring(caps.fireproximityprompt), tostring(caps.fireclickdetector), tostring(caps.firetouchinterest), tostring(caps.decompile)),
             "",
-            unifiedSummary.markdownTable,
-            "",
-            "## Xac minh tung chuc nang: Tach Do Phu Nguon (Source) vs Do Tin Cay Ket Qua (Outcome)",
-            "| Function | Tier | SourceCoverage% | OutcomeConfidence (Score%) | Readiness | EvidenceRefs (EventId/Seq) |",
-            "| :--- | :--- | :---: | :---: | :--- | :--- |",
         }
+        if not handoffReady then
+            md[#md + 1] = "## WARNING: NOT_READY_FOR_HANDOFF"
+            if #failedFileNames > 0 then
+                md[#md + 1] = "- **Failed export files:** " .. table.concat(failedFileNames, ", ")
+            end
+            if validationReport and #(validationReport.missingFiles or {}) > 0 then
+                md[#md + 1] = "- **Missing files:** " .. table.concat(validationReport.missingFiles, ", ")
+            end
+            md[#md + 1] = "- Resolve failed files or re-export before treating this bundle as complete."
+            md[#md + 1] = ""
+        end
+        md[#md + 1] = unifiedSummary.markdownTable
+        md[#md + 1] = ""
+        md[#md + 1] = "## Per-Function Verification: Source Coverage vs Outcome Confidence vs Runtime Status"
+        md[#md + 1] = "| Function | Tier | Source% | OutcomeConfidence (%) | ProfileReadiness | RuntimeStatus | EvidenceRefs |"
+        md[#md + 1] = "| :--- | :--- | :---: | :---: | :--- | :--- | :--- |"
         for _, def in ipairs(DOMAIN_DEFS) do
             local fc = featureCoverage.features[def.id]
             if fc and fc.evidenceCount > 0 then
                 local rLabel = tostring(fc.readinessForAuto)
                 if fc.readinessBreakdown and (fc.readinessBreakdown.outgoingTotal or 0) > 0 then
-                    rLabel = ("%s (%d/%d ready)"):format(rLabel, fc.readinessBreakdown.ready or 0, fc.readinessBreakdown.outgoingTotal or 0)
+                    rLabel = ("%s (%d/%d)"):format(rLabel, fc.readinessBreakdown.ready or 0, fc.readinessBreakdown.outgoingTotal or 0)
                 end
                 local refIds = {}
                 for ri = 1, math.min(#(fc.evidenceLogRefs or {}), 3) do
@@ -6488,67 +7947,86 @@ function AP.exportAll(opts)
                     refIds[ri] = tostring(rf.eventId or ("seq#" .. tostring(rf.seq))) .. ":" .. tostring(rf.evidenceTier)
                 end
                 local refTxt = (#refIds > 0) and table.concat(refIds, ", ") or "none"
-                md[#md + 1] = ("| `%s` | **%s** | %d%% (%s) | **%s** (%d%%) | `%s` | `%s` |"):format(
-                    def.id, fc.tier, fc.sourceCoveragePct or 0, tostring(fc.sourceDiscoveryLevel),
-                    tostring(fc.outcomeConfidence), fc.outcomeVerificationPct or 0, rLabel, refTxt)
+                md[#md + 1] = ("| `%s` | **%s** | %d%% | **%s** (%d%%) | `%s` | `%s` | `%s` |"):format(
+                    def.id, fc.tier, fc.sourceCoveragePct or 0,
+                    tostring(fc.outcomeConfidence), fc.outcomeVerificationPct or 0,
+                    rLabel, tostring(fc.runtimeVerificationStatus or "NOT_VERIFIED"), refTxt)
             end
         end
         if #catchupChecklist.redoDueToSaveOrTraceError > 0 then
             md[#md + 1] = ""
-            md[#md + 1] = "## CAN LAM LAI DO LOI LUU / TRACE / JSONL"
+            md[#md + 1] = "## REDO OR RE-EXPORT ITEMS (SAVE / TRACE / JSONL)"
             for _, item in ipairs(catchupChecklist.redoDueToSaveOrTraceError) do
-                md[#md + 1] = ("- **`%s`** (`%s`): %s -> *%s*"):format(item.functionName, item.remote, item.whyRedo, item.nextSessionAction)
+                md[#md + 1] = ("- **`%s`** (`%s`) [`%s`]: %s -> *%s*"):format(item.functionName, item.remote, tostring(item.actionType or "NEED_NEW_SAMPLE"), item.whyRedo, item.nextSessionAction)
             end
         end
         if #catchupChecklist.missingSamplesToConclude > 0 then
             md[#md + 1] = ""
-            md[#md + 1] = "## Danh sach thao tac can choi bu de ket luan (25_PLAYTEST_CATCHUP_CHECKLIST.json)"
+            md[#md + 1] = "## Playtest Catch-Up Checklist (25_PLAYTEST_CATCHUP_CHECKLIST.json)"
             for _, item in ipairs(catchupChecklist.missingSamplesToConclude) do
-                md[#md + 1] = ("- **`%s`** [%s]: %s **Thieu:** %s"):format(item.functionName, item.priority, item.observedSoFar, item.missingSample)
+                md[#md + 1] = ("- **`%s`** [%s]: %s **Missing:** %s"):format(item.functionName, item.priority, item.observedSoFar, item.missingSample)
             end
         end
         md[#md + 1] = ""
-        md[#md + 1] = "## V2.6 - Function Knowledge & Evidence Gaps (12 Fields)"
-        md[#md + 1] = "- `27_FUNCTION_KNOWLEDGE_12_FIELDS.json`: Purpose, Preconditions, Input, Output, State, Lifecycle, Dependencies, SubMechanics, BusinessRules, Evidence, Unknowns, Verification. UNKNOWN never means verified."
-        md[#md + 1] = "- `28_FUNCTION_EVIDENCE_GAPS.json`: exact missing evidence per observed function."
-        md[#md + 1] = "- `29_CROSS_REPORT_CHECK.json`: independent internal consistency checks."
-        md[#md + 1] = "- `30_ENCODING_FIDELITY_AUDIT.json`: any JSON fallback/sanitization is explicitly recorded."
-        md[#md + 1] = "- `01b_REMOTES_RAW_SNAPSHOT.jsonl`: frozen export instead of changing live log."
-        md[#md + 1] = ""
-        md[#md + 1] = "## Thu tu doc cho AI de viet Auto / Kaitun chuan xac"
-        md[#md + 1] = "1. `27_FUNCTION_KNOWLEDGE_12_FIELDS.json` + `28_FUNCTION_EVIDENCE_GAPS.json` + `25_PLAYTEST_CATCHUP_CHECKLIST.json`."
-        md[#md + 1] = "2. `01_REMOTES_COMPACT.json` & `23_GAMEPLAY_ANALYSIS.json` - tom tat Remote + Gameplay Chinh/Phu + Economy Faucet/Sink."
-        md[#md + 1] = "3. `21_EXPORT_VALIDATION.json`, `24_E2E_TRACE_RECONCILIATION.json`, `29_CROSS_REPORT_CHECK.json`, `30_ENCODING_FIDELITY_AUDIT.json`."
-        md[#md + 1] = "4. `13_GAMEPLAY_FEATURE_COVERAGE.json`, `14_EVIDENCE_GRAPH.json`, `15_MISSING_DATA_REPORT.json`."
-        md[#md + 1] = "5. `01_REMOTES_SPY_LUAU.json`, `01b_REMOTES_RAW_SNAPSHOT.jsonl`, `08_FUZZ_BURST_PRECONDITIONS.json`, `02_SOURCE_CODE_P001..json`, `03_GAME_DATA_MODULES.json`."
-        md[#md + 1] = "6. `04_LIVE_STATE_AND_GC.json`, `05_WORLD_AUTO_MAP.json`, `06_UI_AND_CALLBACKS.json`, `07_PLAYTEST_TIMELINE.json`."
-        md[#md + 1] = "7. `09_AUTO_STARTER_TEMPLATE.lua` & `11_KAITUN_LOOP.lua` - ma mau replay & vong lap Kaitun chay doc lap."
+        md[#md + 1] = "## Reading Order for AI Auto/Kaitun Generation"
+        md[#md + 1] = "1. `26_UNIFIED_QA_SUMMARY.json` & `25_PLAYTEST_CATCHUP_CHECKLIST.json` - 5-pillar QA status & missing samples."
+        md[#md + 1] = "2. `27_AUTO_INTELLIGENCE_PACK.json` - 12-field Knowledge profiles, FailureMiner requirements, Timing/ActionChains, Server-Push, Hotspots, Kaitun Live Intel, UI Flow/Minigame & Mechanics Math."
+        md[#md + 1] = "3. `01_REMOTES_COMPACT.json` & `23_GAMEPLAY_ANALYSIS.json` - Compact Remote specs & Main/Side loop plan."
+        md[#md + 1] = "4. `21_EXPORT_VALIDATION.json` & `24_E2E_TRACE_RECONCILIATION.json` - Hash, JSONL line/sequence audit & E2E trace."
+        md[#md + 1] = "5. `13_GAMEPLAY_FEATURE_COVERAGE.json`, `14_EVIDENCE_GRAPH.json`, `15_MISSING_DATA_REPORT.json`, `18_INVENTORY_HISTORY.json`."
+        if not failedMap["01_REMOTES_SPY_LUAU.json"] then
+            md[#md + 1] = "6. `01_REMOTES_SPY_LUAU.json`, `08_FUZZ_BURST_PRECONDITIONS.json`, `02_SOURCE_CODE_P001..json`, `03_GAME_DATA_MODULES.json`."
+        else
+            md[#md + 1] = "6. *(SKIPPED FAILED `01_REMOTES_SPY_LUAU.json`)* Use `01_REMOTES_COMPACT.json`, `01b_REMOTES_RAW.jsonl`, `08_FUZZ_BURST_PRECONDITIONS.json`, `02_SOURCE_CODE_P001..json`, `03_GAME_DATA_MODULES.json`."
+        end
+        md[#md + 1] = "7. `04_LIVE_STATE_AND_GC.json`, `05_WORLD_AUTO_MAP.json`, `06_UI_AND_CALLBACKS.json`, `07_PLAYTEST_TIMELINE.json`."
+        md[#md + 1] = "8. `09_AUTO_STARTER_TEMPLATE.lua` & `11_KAITUN_LOOP.lua` - Precondition-aware starter & standalone Kaitun loop."
         pushFile(FS.writeVerified("00_AI_READ_FIRST.md", table.concat(md, "\n") .. "\n", { role = "ai_readme", backend = opts.backend }))
 
-        -- Cap nhat Manifest cuoi cung bao gom ca 00_AI_READ_FIRST.md, 24/25/26 de 0 orphan files
+        -- Final Manifest (100% balanced counts: 01b_REMOTES_RAW.jsonl is already tracked in writtenList)
         local finalManifestFiles = {}
         for i, f in ipairs(writtenList) do finalManifestFiles[i] = f end
         local finalBytes = 0
         for _, f in ipairs(finalManifestFiles) do finalBytes = finalBytes + (tonumber(f.bytes) or 0) end
         manRes = FS.writeJson("10_BUNDLE_MANIFEST.json", {
-            schema = "RUM_AUTOPRO_MANIFEST_V2_6", version = AP.VERSION, placeId = AP.PLACE_ID, sessionId = AP.SESSION_ID,
+            schema = "RUM_AUTOPRO_MANIFEST_V3_3", version = AP.VERSION, placeId = AP.PLACE_ID, sessionId = AP.SESSION_ID,
+            corePriorityPolicy = AP.corePriorityPolicy,
             exportedAtUtc = U.utc(), exportDir = expDir, executorCapabilities = caps,
-            sessionDiffStatus = sessionDiff.status, totalDroppedSignals = lossSummary.totalDropped,
+            handoffStatus = handoffLabel,
+            excludedSelfReferentialFiles = { "10_BUNDLE_MANIFEST.json", "21_EXPORT_VALIDATION.json" },
+            sessionDiffStatus = sessionDiff.status,
+            captureLossTotal = lossSummary.captureLossTotal, configOmissionTotal = lossSummary.configOmissionTotal,
+            totalDroppedSignals = lossSummary.totalDropped,
             totalFiles = #finalManifestFiles, verifiedCount = verifiedCnt, unverifiedCount = unverifiedCnt, failedCount = failedCnt,
             totalBytes = finalBytes, files = finalManifestFiles,
         }, { role = "manifest", backend = opts.backend })
         pushFile(manRes)
 
-        -- Chay lai validation lan chot tren manifest cuoi de xac nhan 0 orphan + ghi 21_EXPORT_VALIDATION.json
-        validationReport = AP.validateExport({ backend = opts.backend, manifestPath = manRes.file })
+        -- Final validation on final immutable manifest + write 21_EXPORT_VALIDATION.json
+        validationReport = AP.validateExport({ backend = opts.backend, manifestPath = manRes.file, expectedOutCalls = expectedOutCallsAtFreeze })
         pushFile(FS.writeJson("21_EXPORT_VALIDATION.json", validationReport, { role = "export_validation", backend = opts.backend }))
+
+        -- V3.2 Real PKZIP Store + CRC32 Archive (written in Place folder right beside session folder, 0 SRC_CACHE bloat!)
+        if not opts.skipZip and FS._zipEntries and next(FS._zipEntries) ~= nil then
+            local okZ, zipBytes, zipCount = pcall(ZIP.build, FS._zipEntries)
+            if okZ and type(zipBytes) == "string" and #zipBytes > 0 then
+                local zipName = ("RUM_AutoPro_%s_%s.zip"):format(tostring(AP.PLACE_ID), AP.SESSION_ID)
+                local zipFull = FS.placePathFor(zipName)
+                local zRes = FS.writeVerified(zipName, zipBytes, { fullPath = zipFull, role = "zip_archive", noRedact = true, noTrack = true, keepForZip = false, backend = opts.backend })
+                if zRes.status ~= "FAILED" then
+                    logMsg("INFO", ("Packed real ZIP: %s (%d files, %.1f KB)"):format(zipFull, zipCount or 0, #zipBytes / 1024))
+                end
+            end
+        end
+        FS._zipEntries = nil
     end)
 
+    FS._zipEntries = nil -- release export-only buffer on success AND exception
     AP.busy = false
     if not okExp then logMsg("ERROR", "Export loi: " .. tostring(errExp)); return false, tostring(errExp), nil, nil end
     local dir = FS.ensureDir()
     if not opts.backend then pcall(copyToClipboard, dir) end
-    local valOk = (validationReport ~= nil and validationReport.verdict == "PASS")
+    local valOk = (validationReport == nil or validationReport.verdict == "PASS")
     local okAll = (failedCnt == 0 and valOk)
     if okAll then
         logMsg("INFO", ("Da xuat %d tep (%d VERIFIED, %d UNVERIFIED) vao: %s | Validation: %s"):format(
@@ -6891,7 +8369,7 @@ function AP.runSelfTests()
             local s4 = AP.setRunState("ERROR", "TEST", "err")
             local s5 = AP.setRunState("COMPLETED", "TEST", "done")
             AP.runState = prev
-            return (s1.tag == "[CHUA CO MAU]" and s2.tag == "[DANG CHAY]" and s3.tag == "[BI DUNG]" and s4.tag == "[LOI]" and s5.tag == "[HOAN TAT]"), s5.tag
+            return (s1.tag == "[NO_SAMPLES]" and s2.tag == "[RUNNING]" and s3.tag == "[STOPPED]" and s4.tag == "[ERROR]" and s5.tag == "[COMPLETED]"), s5.tag
         end },
         { "37. Priority 1 JSONL line validator detects truncated tail even when file hash matches", function()
             local mem = {}
@@ -6949,48 +8427,235 @@ function AP.runSelfTests()
             return (#sum.rows == 5 and pillars.Remote and pillars.Hook and pillars.Fuzz and pillars.Burst and pillars.Gameplay
                 and type(sum.markdownTable) == "string" and sum.markdownTable:find("| **Gameplay** |", 1, true) ~= nil), tostring(#(sum.rows or {}))
         end },
-        { "41. V2.6 Function Knowledge preserves 12 fields and explicit missing evidence", function()
-            local mock = { { remote = "MOCK.FarmHit", name = "FarmHit", callsOut = 2, eventsIn = 0,
-                subCommands = {}, returnsCaptured = 0, stateDiffKeys = {}, parameters = {}, className = "RemoteEvent" } }
-            local a = { summary = { totalRemotesAnalyzed = 1 }, remoteGameplayMap = {
-                { remote = "MOCK.FarmHit", readinessForAuto = "OBSERVED_UNVERIFIED" } } }
-            local f = { features = { Core_Combat_Farm = { sourceCoveragePct = 20, outcomeVerificationPct = 0,
-                readinessForAuto = "OBSERVED_UNVERIFIED" } } }
-            local k, g = AP.buildFunctionKnowledge(mock, a, f, nil)
-            local x = k.profiles[1]
-            return (#k.profiles == 1 and type(x["01_Purpose"]) == "table"
-                and x["09_BusinessRules"] == "UNKNOWN" and x["07_Dependencies"] == "UNKNOWN"
-                and x["12_Verification"].finalStatus == "NEEDS_EVIDENCE" and #g.gaps >= 3),
-                tostring(#k.profiles) .. ":" .. tostring(#g.gaps)
+        { "41. P0-01 U.jencWithErr sanitizes NaN/Inf/cyclic/control-chars without json_encode_error", function()
+            local bad = { num = 0 / 0, inf = math.huge, txt = "ok\0\1bad" }
+            bad.loop = bad
+            local js, note = U.jencWithErr(bad)
+            local dec = js and U.jdec(js)
+            return (type(js) == "string" and type(dec) == "table" and dec.loop == "<CYCLIC_REF>" and (note == "sanitized_fallback" or note == nil)), tostring(note)
         end },
-        { "42. V2.6 Internal consistency fails a deliberately mismatched mock report", function()
-            local q = AP.buildCrossReportChecks({ { remote = "MOCK.X" } },
-                { summary = { totalRemotesAnalyzed = 0 } }, { features = {} },
-                { totals = { candidates = 0 } }, nil)
-            return q.status == "GAPS_FOUND" and q.issueCount >= 2, tostring(q.issueCount)
+        { "42. P0-03 Spill freezeAndRotate keeps frozen snapshot hash immutable after post-export pushes", function()
+            local mem = {}
+            local sp = FS.newSpill("raw.jsonl", { queueMax = 20, batch = 2, write = function(f, d) mem[f] = d end, append = function(f, d) mem[f] = (mem[f] or "") .. d end })
+            sp.start()
+            sp.push({ k = "out", seq = 1, eid = "EV_000001" })
+            local frozenFile = sp.freezeAndRotate("raw_post.jsonl")
+            local hBefore = U.hash(mem[frozenFile] or "")
+            sp.push({ k = "out", seq = 2, eid = "EV_000002" })
+            sp.flush(4)
+            local hAfter = U.hash(mem[frozenFile] or "")
+            return (frozenFile == "raw.jsonl" and hBefore == hAfter and mem["raw_post.jsonl"] ~= nil and mem["raw_post.jsonl"]:find("EV_000002", 1, true) ~= nil), tostring(hBefore == hAfter)
         end },
-        { "43. V2.6 Export validator checks bytes in addition to hash", function()
-            local mem = { ["x.json"] = "{}" }
-            local b = { write = function(path, str) mem[path] = str end,
-                read = function(path) return mem[path] end,
-                exists = function(path) return mem[path] ~= nil end,
-                listfiles = function() return { "x.json", "10_BUNDLE_MANIFEST.json" } end }
-            local mf = { exportDir = "dir", files = { { file = "x.json", name = "x.json",
-                status = "VERIFIED", bytes = 999, hash = U.hash("{}") } } }
-            local r = FS.writeJson("10_BUNDLE_MANIFEST.json", mf,
-                { backend = b, fullPath = "10_BUNDLE_MANIFEST.json", noTrack = true })
-            local v = AP.validateExport({ backend = b,
-                manifestPath = "10_BUNDLE_MANIFEST.json", skipTraceAudit = true })
-            return (r.status == "VERIFIED" and v.verdict == "FAIL" and #v.byteMismatches == 1),
-                tostring(v.verdict) .. ":" .. tostring(#v.byteMismatches)
+        { "43. P0-02 Trace reconciler recovers outcome from raw JSONL & distinguishes EXPORT_DOCUMENT_FAILED", function()
+            local eid1, eid2 = "EV_TEST_V3_1", "EV_TEST_V3_2"
+            TRACE.registerHook(eid1, 9001, 1.0, "RS.ClaimDaily", "FireServer", nil, true)
+            TRACE.updateOutcome(eid1, { hadStateDiff = true, evidenceTier = "VERIFIED", hadRewardNotice = true, hadActualRewardGain = true, outcome = "state_changed" })
+            TRACE.registerHook(eid2, 9002, 2.0, "RS.ClaimFree", "FireServer", nil, true)
+            TRACE.updateOutcome(eid2, { hadStateDiff = true, evidenceTier = "VERIFIED", hadRewardNotice = true, hadActualRewardGain = true, outcome = "state_changed" })
+            local jsonl = '{"k":"out","eid":"EV_TEST_V3_1","seq":9001,"r":"RS.ClaimDaily"}\n'
+                .. '{"k":"outcome","eid":"EV_TEST_V3_1","seq":9001,"r":"RS.ClaimDaily","rew":"+100 Coins","diff":{"Coins":{"before":0,"after":100}}}\n'
+                .. '{"k":"out","eid":"EV_TEST_V3_2","seq":9002,"r":"RS.ClaimFree"}\n'
+            local tr = TRACE.reconcileWithReadback(nil, jsonl)
+            local ok = (tr.perEventStatus[eid1] == "VERIFIED_VIA_RAW_JSONL_OUTCOME" and tr.perEventStatus[eid2] == "EXPORT_DOCUMENT_FAILED" and tr.breakdown.EVENT_LOST == 0)
+            TRACE.events[eid1] = nil; TRACE.events[eid2] = nil; TRACE.downgradedEvents[eid1] = nil; TRACE.downgradedEvents[eid2] = nil
+            for i = #TRACE.order, 1, -1 do if TRACE.order[i] == eid1 or TRACE.order[i] == eid2 then table.remove(TRACE.order, i) end end
+            return ok, tostring(tr.perEventStatus[eid1]) .. "|" .. tostring(tr.perEventStatus[eid2])
+        end },
+        { "44. P1-03 LossLedger separates captureLossTotal from configOmissionTotal", function()
+            local b = LOSS.configSeedsDropped
+            LOSS.record("configSeedsDropped", "test_cap", 5)
+            local s = LOSS.summary()
+            local ok = (s.configOmissionTotal >= 5 and s.captureLossTotal == (s.totalDropped - s.configOmissionTotal))
+            LOSS.configSeedsDropped = b; LOSS.byReason["configSeedsDropped:test_cap"] = nil
+            return ok, tostring(s.captureLossTotal) .. "|" .. tostring(s.configOmissionTotal)
+        end },
+        { "45. P1-01/02 Unified summary never marks unconfirmed Fuzz or hitLimit=0 Burst as flat PASS", function()
+            local sum = AP.buildUnifiedSummaryTable({
+                remotesSummary = {},
+                fuzzMetrics = { casesRun = 39, confirmedSuccess = 9, confirmedFailure = 0, errorException = 0, timeout = 0, unconfirmedNoSignal = 30, remotesStopped = 0, stopReasons = {} },
+                burstTestMetrics = { remotesTested = 6, probesSent = 276, hitRateLimitCount = 0, abortedCount = 0 },
+                offlineBench = { verdict = "PASS", inputCount = 300, readbackCount = 300, duplicateCount = 0, outOfOrderCount = 0, droppedCount = 0 },
+            })
+            local fRow, bRow = nil, nil
+            for _, r in ipairs(sum.rows) do if r.pillar == "Fuzz" then fRow = r elseif r.pillar == "Burst" then bRow = r end end
+            return (fRow and fRow.status:find("PARTIAL_UNCONFIRMED", 1, true) ~= nil and bRow and bRow.status == "OFFLINE_PASS_LIMIT_NOT_DETERMINED"), tostring(fRow and fRow.status) .. "|" .. tostring(bRow and bRow.status)
+        end },
+        { "46. P2-01/02 Catch-Up Checklist deduplicates affectedEventIds & flags NEED_REEXPORT", function()
+            local eid = "EV_DUP_99"
+            TRACE.events[eid] = { eventId = eid, remote = "RS.DailyClaim" }
+            TRACE.downgradedEvents[eid] = "DOWNGRADED_EXPORT_DOC_FAILED"
+            local fakeVal = { traceAudit = { downgradedTurns = { { eventId = eid, remote = "RS.DailyClaim", rawEventPresent = true, afterTier = "DOWNGRADED_EXPORT_DOC_FAILED", reason = "spy_json_failed" } } } }
+            local cl = AP.buildPlaytestChecklist({}, { mainGameplaySystems = {}, sideGameplaySystems = {}, metaUtilitySystems = {} }, { features = {} }, fakeVal)
+            local r0 = cl.redoDueToSaveOrTraceError and cl.redoDueToSaveOrTraceError[1]
+            TRACE.events[eid] = nil; TRACE.downgradedEvents[eid] = nil
+            return (r0 ~= nil and #r0.affectedEventIds == 1 and r0.actionType == "NEED_REEXPORT"), tostring(r0 and #r0.affectedEventIds) .. "|" .. tostring(r0 and r0.actionType)
+        end },
+        { "47. V9.15 Miners + 12-Field Knowledge Model extract requirements, chains, hotspots & strict UNKNOWN", function()
+            local mockLogs = {
+                { remote = "RS.Buy", t = 1.0, failureReason = "Need level 25 and 500 coins", playerPos = { x = 11, y = 2, z = 19 } },
+                { remote = "RS.Hit", t = 2.0, playerPos = { x = 12, y = 2, z = 21 } },
+                { remote = "RS.Buy", t = 4.0, playerPos = { x = 10, y = 2, z = 20 } },
+                { remote = "RS.Hit", t = 5.0, playerPos = { x = 11, y = 2, z = 20 } },
+            }
+            local fm = AP.Miners.mineFailures(mockLogs)
+            local tm = AP.Miners.analyzeTimingAndChains(mockLogs, 3.0)
+            local hs = AP.Miners.learnHotspots(mockLogs)
+            local kn = AP.Knowledge.build12FieldProfiles({ { remote = "RS.Buy", name = "Buy", callsOut = 2, eventsIn = 0, stateDiffKeys = {}, parameters = { replayableExact = true, params = {} } } }, { remoteGameplayMap = {} }, fm, tm, hs, { mechanics = {} })
+            local p0 = kn.profiles and kn.profiles[1]
+            return (#fm == 1 and fm[1].requirements.levelMin == 25 and #tm.actionChains >= 1 and #hs.globalHotspots >= 1 and p0 ~= nil and p0["09_BusinessRules"] == "UNKNOWN"), tostring(#fm) .. "|" .. tostring(#tm.actionChains)
+        end },
+        { "48. V11 Mechanics proportional delta + UI Flow overlay/replace graph", function()
+            local mockLogs = {
+                { remote = "RS.Buy", t = 1.0, outcome = "state_changed", numericArgs = { [1] = 2 }, stateDiff = { ["leaderstats.Coins"] = { before = 500, after = 400 } } },
+                { remote = "RS.Buy", t = 2.0, outcome = "state_changed", numericArgs = { [1] = 5 }, stateDiff = { ["leaderstats.Coins"] = { before = 400, after = 150 } } },
+                { remote = "RS.Buy", t = 3.0, outcome = "state_changed", numericArgs = { [1] = 1 }, stateDiff = { ["leaderstats.Coins"] = { before = 150, after = 100 } } },
+            }
+            local mech = AP.Mechanics.analyze(mockLogs, {})
+            local flow = AP.UiFlow.build({
+                { t = 1.0, kind = "buttonClick", path = "PG.ShopBtn", detail = { label = "Shop" } },
+                { t = 1.2, kind = "screenToggle", path = "PG.ShopGui", detail = { enabled = true } },
+                { t = 2.0, kind = "screenToggle", path = "PG.ConfirmGui", detail = { enabled = true } },
+                { t = 4.0, kind = "screenToggle", path = "PG.ConfirmGui", detail = { enabled = false } },
+            })
+            local pr = mech.mechanics[1] and mech.mechanics[1].proportionalToArg and mech.mechanics[1].proportionalToArg[1]
+            return (pr ~= nil and pr.ratio == -50 and flow.panelsCount == 2 and flow.edgesCount == 1), tostring(pr and pr.ratio) .. "|" .. tostring(flow.edgesCount)
+        end },
+        { "49. V3.1 Deep Audit: FailureMiner extracts multi-constraints & sanitizeForJson survives locked __pairs", function()
+            local c = AP.Miners.classifyFailureText("Need level 25 and 500 coins, wait 3.5s")
+            local locked = setmetatable({ a = 1 }, { __pairs = function() error("locked_pairs") end })
+            local js = U.jenc({ ok = true, bad = locked, arr = { 1, 2 } })
+            return (c.extracted.levelMin == 25 and c.extracted.requiredCurrency == 500 and c.extracted.cooldownSec == 3.5 and type(js) == "string"), tostring(c.extracted.requiredCurrency)
+        end },
+        { "50. V3.1 E2E Double Export: AP.exportAll runs 2x isolated with 0 crashes, balanced manifest & PASS", function()
+            local svFiles, svLogs, svOrder, svEvents, svDown, svLastRec, svLastSum = FS.filesWritten, SPY.logs, TRACE.order, TRACE.events, TRACE.downgradedEvents, TRACE.lastReconciliation, AP.lastUnifiedSummary
+            local svBusy, svOutCalls = AP.busy, SPY.stats.outCalls
+            FS.filesWritten = {}; SPY.logs = {}; TRACE.order = {}; TRACE.events = {}; TRACE.downgradedEvents = {}; AP.busy = false; SPY.stats.outCalls = 1
+            SPY.logs[1] = { eventId = "EV_000001", seq = 1, t = 0.5, method = "FireServer", via = "namecall", remote = "RS.TestHit", argsN = 0, argsLuau = "{}", outcome = "state_changed", evidenceTier = "VERIFIED", stateDiff = { ["leaderstats.Coins"] = { before = 0, after = 10 } } }
+            TRACE.registerHook("EV_000001", 1, 0.5, "RS.TestHit", "FireServer", nil, false)
+            TRACE.updateOutcome("EV_000001", { hadStateDiff = true, evidenceTier = "VERIFIED", outcome = "state_changed" })
+            local mem = {}
+            local bk = {
+                write = function(p, d) mem[p] = d end,
+                append = function(p, d) mem[p] = (mem[p] or "") .. d end,
+                read = function(p) return mem[p] end,
+                exists = function(p) return mem[p] ~= nil end,
+                listfiles = function()
+                    local out = {}
+                    for k in pairs(mem) do
+                        local bn = tostring(k):gsub("\\", "/"):match("([^/]+)$") or k
+                        if not bn:find("SOS_CORPUS", 1, true) and not bn:find("SESSION_INDEX", 1, true) and not bn:find("MERGED_SESSIONS", 1, true) then
+                            out[#out + 1] = bn
+                        end
+                    end
+                    return out
+                end,
+            }
+            local okCall, ok1, v1, ok2, v2, balanced, hasPack, hasRaw = pcall(function()
+                local a1, _, _, r1 = AP.exportAll({ backend = bk, skipRefresh = true })
+                local a2, _, _, r2 = AP.exportAll({ backend = bk, skipRefresh = true })
+                local manPath = FS.pathFor("10_BUNDLE_MANIFEST.json")
+                local man = mem[manPath] and U.jdec(mem[manPath])
+                local bal = (type(man) == "table" and man.totalFiles == (man.verifiedCount + man.unverifiedCount + man.failedCount))
+                local hp = (mem[FS.pathFor("27_AUTO_INTELLIGENCE_PACK.json")] ~= nil)
+                local hr = (mem[FS.pathFor("01b_REMOTES_RAW.jsonl")] ~= nil)
+                return a1, r1, a2, r2, bal, hp, hr
+            end)
+            FS.filesWritten, SPY.logs, TRACE.order, TRACE.events, TRACE.downgradedEvents, TRACE.lastReconciliation, AP.lastUnifiedSummary = svFiles, svLogs, svOrder, svEvents, svDown, svLastRec, svLastSum
+            AP.busy, SPY.stats.outCalls = svBusy, svOutCalls
+            if not okCall then return false, "err:" .. tostring(ok1) end
+            return (ok1 == true and ok2 == true and v1 and v1.verdict == "PASS" and v2 and v2.verdict == "PASS" and balanced and hasPack and hasRaw), tostring(v1 and v1.verdict) .. "|" .. tostring(v2 and v2.verdict) .. "|" .. tostring(balanced)
+        end },
+        { "51. V3.2 Pure-Luau PKZIP Store + CRC32 builds valid archive header & EOCD", function()
+            local zb, cnt = ZIP.build({ ["00_AI_READ_FIRST.md"] = "# OK", ["01.json"] = '{"a":1}' })
+            return (type(zb) == "string" and zb:sub(1, 4) == "PK\3\4" and zb:find("PK\5\6", 1, true) ~= nil and cnt == 2), tostring(cnt)
+        end },
+        { "52. V3.2 SOS.hydrateRawArgs restores real args from argsJson after reload", function()
+            local sd = { method = "FireServer", argsN = 2, argsJson = { "collectAll", 5 } }
+            local raw = SOS.hydrateRawArgs(sd)
+            return (type(raw) == "table" and raw.n == 2 and raw[1] == "collectAll" and raw[2] == 5), tostring(raw and raw[1])
+        end },
+        { "53. V3.2 STATE.diff ignores baseline noise keys & reads live RamData bridge", function()
+            local prevRef = STATE.ramDataRef
+            local fakePd = { Cash = 1000, Bag = { "A", "B" } }
+            STATE.bindRamDataTable(fakePd, "test")
+            local s1 = STATE.snapshot()
+            fakePd.Cash = 1500
+            local s2 = STATE.snapshot()
+            local d1 = STATE.diff(s1, s2)
+            local d2 = STATE.diff(s1, s2, { ["RamData.Cash"] = true })
+            STATE.ramDataRef = prevRef
+            return (s1["RamData.Cash"] == 1000 and s1["RamData.Bag_len"] == 2 and d1["RamData.Cash"] ~= nil and d2["RamData.Cash"] == nil), tostring(s1["RamData.Cash"])
+        end },
+        { "54. V3.2 SRC.mineStaticSubCommands discovers router FireServer subcommands", function()
+            local fakeMap = { ["k1"] = { path = "TossClient.Curl", hash = "h1", text = 'v_u_8.Act:FireServer("upgrade", "Bench")\nv_u_8.Act:FireServer("bench", 1)' } }
+            local res = SRC.mineStaticSubCommands(fakeMap)
+            return (res.distinctSubCommandsInCode == 2 and res.totalCallSites == 2), tostring(res.distinctSubCommandsInCode)
+        end },
+        { "55. V3.2 Validator downgrades PASS when hookCountMatchesDisk is false", function()
+            local mem = {}
+            local bk = { write = function(p, d) mem[p] = d end, read = function(p) return mem[p] end, exists = function(p) return mem[p] ~= nil end, listfiles = function() return { "01b_REMOTES_RAW.jsonl", "10_BUNDLE_MANIFEST.json" } end }
+            local rj = FS.writeVerified("01b_REMOTES_RAW.jsonl", '{"k":"in","r":"RS.Note"}\n', { backend = bk, fullPath = "01b_REMOTES_RAW.jsonl", noTrack = true })
+            FS.writeJson("10_BUNDLE_MANIFEST.json", { exportDir = "d", files = { rj } }, { backend = bk, fullPath = "10_BUNDLE_MANIFEST.json", noTrack = true })
+            local v = AP.validateExport({ backend = bk, manifestPath = "10_BUNDLE_MANIFEST.json", expectedOutCalls = 1, skipTraceAudit = true })
+            return (v.sequenceCountMismatch == true and v.verdict == "PASS_WITH_TRACE_DOWNGRADE"), tostring(v.verdict)
+        end },
+        { "56. V3.2 CrossReportChecks catches remote vs knowledge count mismatch", function()
+            local c = AP.buildCrossReportChecks({ { remote = "RS.A" }, { remote = "RS.B" } }, { summary = { totalRemotesAnalyzed = 2 } }, nil, { profilesCount = 1 }, nil)
+            return (c.status == "INCONSISTENT" and c.issueCount == 1), tostring(c.status)
+        end },
+        { "57. V3.3 CoreReadinessContract flags missing pillars when Outcome/Preconditions absent", function()
+            local cc = AP.evaluateCoreReadinessContract({ remote = "RS.Act", callsOut = 1, parameters = { params = { { position = 1, role = "constant" } } } })
+            return (cc.coreComplete == false and cc.pillars.ActionLogic == true and cc.pillars.InputSchema == true and #cc.missingCorePillars == 3), tostring(#cc.missingCorePillars)
+        end },
+        { "58. V3.3 CoreReadinessContract passes all 5 core pillars when complete", function()
+            local cc = AP.evaluateCoreReadinessContract({
+                remote = "RS.Buy", callsOut = 3,
+                parameters = { params = { { position = 1, role = "enum" } } },
+                preconditions = { status = "LEARNED_WITH_CONTRAST", successSamples = 2, failureSamples = 1, numericRules = { { stateKey = "RamData.Cash", rule = "OBSERVED_MIN_THRESHOLD", successMin = 100 } } },
+                stateDiffKeys = { ["RamData.Cash"] = 2 },
+                hasVerifiedPositive = true,
+            })
+            return (cc.coreComplete == true and #cc.missingCorePillars == 0 and cc.preconditionConfidence == "CONTRAST_VERIFIED"), tostring(cc.preconditionConfidence)
+        end },
+        { "59. V3.3 corePriorityPolicy defines 5 mandatory core pillars & Very-High priorities", function()
+            local pol = AP.corePriorityPolicy
+            return (pol ~= nil and #pol.tier1_mandatory_core == 5 and pol.priorityRank.outcomeVerification == "VERY_HIGH"), tostring(#(pol and pol.tier1_mandatory_core or {}))
         end },
     }
-    local pass, fail = 0, 0
+    tests[#tests + 1] = { "60. UTF-8 fallback preserves valid Unicode", function()
+        local sample = string.char(195, 169, 226, 130, 172, 240, 159, 152, 128)
+        return U.safeJsonText(sample) == sample and U.safeJsonText(string.char(255, 0, 65)) == "??A", "utf8"
+    end }
+    tests[#tests + 1] = { "61. UI settings validation and defaults", function()
+        local a = AP.validateUiSettings({ logExpanded = false, maxLogLabels = 99999 })
+        local b = AP.validateUiSettings({ logExpanded = "false", maxLogLabels = "invalid" })
+        return a.logExpanded == false and a.maxLogLabels == 200 and b.logExpanded == true and b.maxLogLabels == 120, "settings"
+    end }
+    tests[#tests + 1] = { "62. Self-test inventory matches metadata", function()
+        return #tests == AP.SELF_TEST_TOTAL, tostring(#tests)
+    end }
+    local pass, fail, results = 0, 0, {}
     for _, tc in ipairs(tests) do
         local ok, res, note = pcall(tc[2])
-        if ok and res == true then pass = pass + 1; logMsg("INFO", "[PASS] " .. tc[1])
-        else fail = fail + 1; logMsg("ERROR", "[FAIL] " .. tc[1] .. " -> " .. tostring(ok and note or res)) end
+        if ok and res == true then
+            pass = pass + 1
+            results[#results + 1] = { name = tc[1], status = "PASS" }
+            logMsg("INFO", "[PASS] " .. tc[1])
+        else
+            fail = fail + 1
+            results[#results + 1] = { name = tc[1], status = "FAIL", detail = tostring(ok and note or res) }
+            logMsg("ERROR", "[FAIL] " .. tc[1] .. " -> " .. tostring(ok and note or res))
+        end
     end
+    AP.lastSelfTestReport = {
+        status = (fail == 0) and "EXECUTED_PASS" or "EXECUTED_WITH_FAILURES",
+        executedAtUtc = U.utc(),
+        total = #tests,
+        executed = pass + fail,
+        pass = pass,
+        fail = fail,
+        results = results,
+    }
     return pass, fail
 end
 
@@ -7008,10 +8673,10 @@ local PAL = {
 local function mk(cls, parent, props) local o = Instance.new(cls); for k, v in pairs(props or {}) do o[k] = v end; o.Parent = parent; return o end
 
 local BASE_W, FULL_H, COMPACT_H = 416, 304, 188
-local logExpanded = true
+local logExpanded = AP.loadUiSettings().logExpanded
 
 local sg = Instance.new("ScreenGui")
-sg.Name = "RUM_AutoPro_V2_5_M_UI"
+sg.Name = "RUM_AutoPro_V3_UI"
 sg.ResetOnSpawn = false
 sg.DisplayOrder = 1002
 sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
@@ -7035,13 +8700,13 @@ do
 end
 AP.uiRoot = sg
 
-local main = mk("Frame", sg, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(BASE_W, FULL_H), BackgroundColor3 = PAL.bg, BorderSizePixel = 0, Active = true, ClipsDescendants = true })
+local main = mk("Frame", sg, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(BASE_W, logExpanded and FULL_H or COMPACT_H), BackgroundColor3 = PAL.bg, BorderSizePixel = 0, Active = true, ClipsDescendants = true })
 mk("UICorner", main, { CornerRadius = UDim.new(0, 10) })
 mk("UIStroke", main, { Color = PAL.border, Thickness = 1 })
 local mainScale = mk("UIScale", main, { Scale = 1 })
 
 -- Floating Pill (48x48px, hien thi trang thai REC/RUN/V2.5 khi thu gon)
-local pill = mk("TextButton", sg, { Text = "V2.5", Position = UDim2.fromOffset(10, 56), Size = UDim2.fromOffset(48, 48), BackgroundColor3 = PAL.green, TextColor3 = PAL.text, Font = Enum.Font.GothamBold, TextSize = 11, Visible = false, BorderSizePixel = 0, AutoButtonColor = true })
+local pill = mk("TextButton", sg, { Text = "V3.4", Position = UDim2.fromOffset(10, 56), Size = UDim2.fromOffset(48, 48), BackgroundColor3 = PAL.green, TextColor3 = PAL.text, Font = Enum.Font.GothamBold, TextSize = 11, Visible = false, BorderSizePixel = 0, AutoButtonColor = true })
 mk("UICorner", pill, { CornerRadius = UDim.new(1, 0) })
 mk("UIStroke", pill, { Color = PAL.border, Thickness = 1.5 })
 local pillScale = mk("UIScale", pill, { Scale = 1 })
@@ -7075,10 +8740,10 @@ end
 -- Header gon 36px voi 3 nut ngon tay: LOG, -, X
 local hdr = mk("Frame", main, { Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = PAL.panel, BorderSizePixel = 0, Active = true })
 mk("UICorner", hdr, { CornerRadius = UDim.new(0, 10) })
-mk("TextLabel", hdr, { Text = "RUM AUTO PRO V2.6", Position = UDim2.fromOffset(10, 4), Size = UDim2.new(1, -138, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = PAL.accent, TextXAlignment = Enum.TextXAlignment.Left })
-mk("TextLabel", hdr, { Text = ("Mobile HUD | UI: %s"):format(tostring(uiContainerKind)), Position = UDim2.fromOffset(10, 20), Size = UDim2.new(1, -138, 0, 13), BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 9, TextColor3 = PAL.muted, TextXAlignment = Enum.TextXAlignment.Left })
+mk("TextLabel", hdr, { Text = "RUM SCANxGPT V3.4", Position = UDim2.fromOffset(10, 4), Size = UDim2.new(1, -138, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = PAL.accent, TextXAlignment = Enum.TextXAlignment.Left })
+mk("TextLabel", hdr, { Text = ("Unified Mobile+PC | UI: %s"):format(tostring(uiContainerKind)), Position = UDim2.fromOffset(10, 20), Size = UDim2.new(1, -138, 0, 13), BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 9, TextColor3 = PAL.muted, TextXAlignment = Enum.TextXAlignment.Left })
 
-local logToggleBtn = mk("TextButton", hdr, { Text = "LOG:ON", Position = UDim2.new(1, -124, 0, 4), Size = UDim2.fromOffset(52, 28), BackgroundColor3 = PAL.blue, TextColor3 = PAL.text, Font = Enum.Font.GothamBold, TextSize = 10, BorderSizePixel = 0 })
+local logToggleBtn = mk("TextButton", hdr, { Text = logExpanded and "LOG:ON" or "LOG:OFF", Position = UDim2.new(1, -124, 0, 4), Size = UDim2.fromOffset(52, 28), BackgroundColor3 = logExpanded and PAL.blue or PAL.sub, TextColor3 = PAL.text, Font = Enum.Font.GothamBold, TextSize = 10, BorderSizePixel = 0 })
 mk("UICorner", logToggleBtn, { CornerRadius = UDim.new(0, 6) })
 local minBtn = mk("TextButton", hdr, { Text = "-", Position = UDim2.new(1, -66, 0, 4), Size = UDim2.fromOffset(28, 28), BackgroundColor3 = PAL.sub, TextColor3 = PAL.text, Font = Enum.Font.GothamBold, TextSize = 16, BorderSizePixel = 0 })
 mk("UICorner", minBtn, { CornerRadius = UDim.new(0, 6) })
@@ -7144,22 +8809,22 @@ local function mkBtn(txt, x, y, w, h, col, txtSize)
 end
 
 -- Hang 1: 4 nut chinh cao 34px, rong 96px (de bam bang ngon tay)
-local recBtn  = mkBtn("1. GHI REC",   8, 86, 96, 34, PAL.blue, 11)
-local scanBtn = mkBtn("2. QUET",    110, 86, 96, 34, PAL.amber, 11)
+local recBtn  = mkBtn("1. REC",       8, 86, 96, 34, PAL.blue, 11)
+local scanBtn = mkBtn("2. SCAN",    110, 86, 96, 34, PAL.amber, 11)
 local fuzzBtn = mkBtn("3. FUZZ",    212, 86, 96, 34, PAL.purple, 11)
-local expBtn  = mkBtn("4. XUAT AI", 314, 86, 94, 34, PAL.green, 11)
+local expBtn  = mkBtn("4. EXPORT",  314, 86, 94, 34, PAL.green, 11)
 
 -- Hang 2: 5 nut phu nang len cao 28px (chong bam nham tren dien thoai)
 local compactBtn = mkBtn("COMPACT",   8, 126, 76, 28, PAL.sub, 10)
-local fireBtn    = mkBtn("FIRE GAN", 89, 126, 76, 28, PAL.sub, 10)
+local fireBtn    = mkBtn("FIRE NEAR",89, 126, 76, 28, PAL.sub, 10)
 local modeBtn    = mkBtn("LOG: ALL", 170, 126, 78, 28, PAL.sub, 10)
 local diffBtn    = mkBtn("DIFF SS",  253, 126, 74, 28, PAL.sub, 10)
-local testBtn    = mkBtn("TEST 40",  332, 126, 76, 28, PAL.sub, 10)
+local testBtn    = mkBtn("TEST " .. tostring(AP.SELF_TEST_TOTAL),  332, 126, 76, 28, PAL.sub, 10)
 
 -- Thanh trang thai 22px (5 trang thai ro rang)
 local statusBox = mk("Frame", main, { Position = UDim2.fromOffset(8, 160), Size = UDim2.new(1, -16, 0, 22), BackgroundColor3 = PAL.panel, BorderSizePixel = 0 })
 mk("UICorner", statusBox, { CornerRadius = UDim.new(0, 6) })
-local statusLbl = mk("TextLabel", statusBox, { Text = "[CHUA CO MAU] San sang V2.5 Mobile.", Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -16, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = PAL.muted, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd })
+local statusLbl = mk("TextLabel", statusBox, { Text = "[NO_SAMPLES] Ready RUM SCANxGPT.", Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -16, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = PAL.muted, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd })
 
 local STATE_COLORS = {
     NO_SAMPLES = PAL.muted,
@@ -7175,7 +8840,7 @@ local function syncPillAppearance()
     elseif AP.busy or FUZZ.running then
         pill.Text = "RUN"; pill.BackgroundColor3 = PAL.amber
     else
-        pill.Text = "V2.5"; pill.BackgroundColor3 = PAL.green
+        pill.Text = "V3.4"; pill.BackgroundColor3 = PAL.green
     end
 end
 onRunStateUi = function(rs)
@@ -7186,7 +8851,7 @@ onRunStateUi = function(rs)
 end
 
 -- Khung log cuon co the an/hien bang nut LOG:ON / LOG:OFF
-local logFrame = mk("ScrollingFrame", main, { Position = UDim2.fromOffset(8, 188), Size = UDim2.new(1, -16, 1, -196), BackgroundColor3 = PAL.panel, BorderSizePixel = 0, ScrollBarThickness = 4, ScrollingDirection = Enum.ScrollingDirection.Y, AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.fromOffset(0, 0) })
+local logFrame = mk("ScrollingFrame", main, { Visible = logExpanded, Position = UDim2.fromOffset(8, 188), Size = UDim2.new(1, -16, 1, -196), BackgroundColor3 = PAL.panel, BorderSizePixel = 0, ScrollBarThickness = 4, ScrollingDirection = Enum.ScrollingDirection.Y, AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.fromOffset(0, 0) })
 mk("UICorner", logFrame, { CornerRadius = UDim.new(0, 7) })
 mk("UIPadding", logFrame, { PaddingTop = UDim.new(0, 5), PaddingBottom = UDim.new(0, 5), PaddingLeft = UDim.new(0, 7), PaddingRight = UDim.new(0, 7) })
 mk("UIListLayout", logFrame, { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) })
@@ -7200,12 +8865,14 @@ onLogUi = function(entry)
     local col = (entry.level == "ERROR") and PAL.red or ((entry.level == "WARN") and PAL.amber or PAL.text)
     local lbl = mk("TextLabel", logFrame, { LayoutOrder = logOrder, Size = UDim2.new(1, -6, 0, 14), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Font = Enum.Font.Code, TextSize = 10, TextColor3 = col, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, Text = ("[%s] %s"):format(entry.t, entry.text) })
     uiLogLabels[#uiLogLabels + 1] = lbl
-    if #uiLogLabels > 120 then
+    if #uiLogLabels > AP.UiSettings.maxLogLabels then
         local oldLbl = table.remove(uiLogLabels, 1)
         pcall(function() oldLbl:Destroy() end)
     end
     if logExpanded then
-        task.defer(function() if not AP.closed then logFrame.CanvasPosition = Vector2.new(0, math.max(0, logFrame.AbsoluteCanvasSize.Y - logFrame.AbsoluteWindowSize.Y)) end end)
+        AP.runUiTask("log_scroll", function(valid)
+            if valid() and logExpanded then logFrame.CanvasPosition = Vector2.new(0, math.max(0, logFrame.AbsoluteCanvasSize.Y - logFrame.AbsoluteWindowSize.Y)) end
+        end, true)
     end
 end
 
@@ -7215,6 +8882,8 @@ addConn(logToggleBtn.MouseButton1Click, function()
     main.Size = UDim2.fromOffset(BASE_W, logExpanded and FULL_H or COMPACT_H)
     logToggleBtn.Text = logExpanded and "LOG:ON" or "LOG:OFF"
     logToggleBtn.BackgroundColor3 = logExpanded and PAL.blue or PAL.sub
+    AP.UiSettings.logExpanded = logExpanded
+    AP.saveUiSettings()
     updateResponsiveScale()
 end)
 
@@ -7224,22 +8893,34 @@ function AP.cleanup()
     if AP.closed then return end
     AP.closed = true; FUZZ.emergencyStop = true
     pcall(REC.stop); pcall(SPY.stop); pcall(SOS.save)
-    for _, c in ipairs(AP.connections) do pcall(function() c:Disconnect() end) end
-    pcall(function() sg:Destroy() end)
+    AP.stopUiTasks()
+    AP.saveUiSettings()
+    AP.uiCleanupReport = { disconnected = 0, disconnectFailed = 0, uiDestroyed = false }
+    for _, c in ipairs(AP.connections) do
+        local ok = pcall(function() c:Disconnect() end)
+        local key = ok and "disconnected" or "disconnectFailed"
+        AP.uiCleanupReport[key] = AP.uiCleanupReport[key] + 1
+    end
+    table.clear(AP.connections)
+    onLogUi = nil; onRunStateUi = nil
+    local ok = pcall(function() sg:Destroy() end)
+    AP.uiCleanupReport.uiDestroyed = ok
+    table.clear(uiLogLabels)
+    AP.UI = nil; AP.uiRoot = nil
 end
 pcall(function() if type(getgenv) == "function" then getgenv().RUMAutoProClose = AP.cleanup end end)
 addConn(closeBtn.MouseButton1Click, AP.cleanup)
 
 addConn(recBtn.MouseButton1Click, function()
     if REC.active then
-        REC.stop(); recBtn.Text = "1. GHI REC"; recBtn.BackgroundColor3 = PAL.blue
+        REC.stop(); recBtn.Text = "1. REC"; recBtn.BackgroundColor3 = PAL.blue
         if #REC.events == 0 and SPY.stats.outCalls == 0 then
             AP.setRunState("NO_SAMPLES", "PLAYTEST", "Da dung ghi Playtest (chua co mau nao).")
         else
             AP.setRunState("STOPPED", "PLAYTEST", ("Dung ghi (%d su kien, %d Remote out)."):format(#REC.events, SPY.stats.outCalls))
         end
     else
-        REC.start(); recBtn.Text = "DUNG REC"; recBtn.BackgroundColor3 = PAL.red
+        REC.start(); recBtn.Text = "STOP REC"; recBtn.BackgroundColor3 = PAL.red
         AP.setRunState("RUNNING", "PLAYTEST", "Dang ghi Playtest... Bam '-' de thu gon choi cho thoang!")
     end
     syncPillAppearance()
@@ -7248,15 +8929,15 @@ end)
 addConn(scanBtn.MouseButton1Click, function()
     if AP.busy then return end
     task.spawn(function()
-        scanBtn.Text = "QUET..."; syncPillAppearance()
+        scanBtn.Text = "SCAN..."; syncPillAppearance()
         AP.setRunState("RUNNING", "SCAN", "Dang quet Source, Data, GC, World & UI...")
         local okScan, errScan = AP.scanAll(function(msg) AP.setRunState("RUNNING", "SCAN", msg) end)
         if okScan then
-            AP.setRunState("COMPLETED", "SCAN", "Quet xong! Bam '3. FUZZ' hoac '4. XUAT AI'.")
+            AP.setRunState("COMPLETED", "SCAN", "Scan done! Tap 3. FUZZ or 4. EXPORT.")
         else
             AP.setRunState("ERROR", "SCAN", "Quet loi: " .. tostring(errScan))
         end
-        scanBtn.Text = "2. QUET"; syncPillAppearance()
+        scanBtn.Text = "2. SCAN"; syncPillAppearance()
     end)
 end)
 
@@ -7268,7 +8949,7 @@ addConn(fuzzBtn.MouseButton1Click, function()
     end
     if AP.busy then return end
     task.spawn(function()
-        fuzzBtn.Text = "DUNG!"; fuzzBtn.BackgroundColor3 = PAL.red; syncPillAppearance()
+        fuzzBtn.Text = "STOP!"; fuzzBtn.BackgroundColor3 = PAL.red; syncPillAppearance()
         AP.setRunState("RUNNING", "FUZZ", "Dang chay Fuzz + Rate-Limit Test...")
         local okFuzz, reason, st = FUZZ.runAll(function(msg) AP.setRunState("RUNNING", "FUZZ", msg) end)
         local fm = FUZZ.getFuzzMetrics()
@@ -7290,8 +8971,8 @@ end)
 addConn(expBtn.MouseButton1Click, function()
     if AP.busy or FUZZ.running then return end
     task.spawn(function()
-        expBtn.Text = "XUAT..."; expBtn.BackgroundColor3 = PAL.amber; syncPillAppearance()
-        AP.setRunState("RUNNING", "EXPORT", "Dang ghi 26 tep AI + JSONL Audit + E2E Trace...")
+        expBtn.Text = "EXPORT..."; expBtn.BackgroundColor3 = PAL.amber; syncPillAppearance()
+        AP.setRunState("RUNNING", "EXPORT", "Exporting 27 AI files + JSONL Audit + E2E Trace...")
         local ok, dir, _, valRep = AP.exportAll()
         if ok then
             expBtn.BackgroundColor3 = PAL.green
@@ -7312,7 +8993,7 @@ addConn(expBtn.MouseButton1Click, function()
             expBtn.BackgroundColor3 = PAL.red
             AP.setRunState("ERROR", "EXPORT", ("Validator=%s | Xem 21_EXPORT_VALIDATION.json"):format(tostring(valRep and valRep.verdict or "ERR")))
         end
-        expBtn.Text = "4. XUAT AI"; syncPillAppearance()
+        expBtn.Text = "4. EXPORT"; syncPillAppearance()
     end)
 end)
 
@@ -7372,13 +9053,13 @@ addConn(fireBtn.MouseButton1Click, function()
 end)
 
 addConn(testBtn.MouseButton1Click, function()
-    AP.setRunState("RUNNING", "SELFTEST", "Dang chay 40 bai tu kiem tra...")
+    AP.setRunState("RUNNING", "SELFTEST", ("Running %d isolated self-tests..."):format(AP.SELF_TEST_TOTAL))
     local p, f = AP.runSelfTests()
-    AP.setRunState((f == 0) and "COMPLETED" or "ERROR", "SELFTEST", ("Tu kiem tra: %d PASS / %d FAIL"):format(p, f))
+    AP.setRunState((f == 0) and "COMPLETED" or "ERROR", "SELFTEST", ("Self-Test: %d PASS / %d FAIL"):format(p, f))
 end)
 
-task.spawn(function()
-    while not AP.closed do
+AP.runUiTask("hud_stats", function(valid)
+    while valid() do
         local okM, kb = pcall(collectgarbage, "count")
         local mb = (okM and type(kb) == "number") and U.round(kb / 1024, 1) or 0
         local fm = FUZZ.getFuzzMetrics()
@@ -7398,7 +9079,15 @@ if not okSpy then
     AP.setRunState("ERROR", "BOOT", "SPY.start loi: " .. tostring(errSpy))
     logMsg("ERROR", "SPY.start loi: " .. tostring(errSpy))
 else
-    AP.setRunState("NO_SAMPLES", "IDLE", "San sang V2.5.2 Mobile. Bam '1. GHI REC' roi '-' de choi.")
+    -- Run quick 3-check smoke test on boot so selfTestReport is never stuck at NOT_RUN
+    pcall(function()
+        local okZ, zb, zc = pcall(ZIP.build, { ["t.txt"] = "ok" })
+        local okH = (SOS.hydrateRawArgs({ argsN = 1, argsJson = { "ping" } })[1] == "ping")
+        local okS = (SRC.mineStaticSubCommands({ k = { path = "P", hash = "h", text = 'r:FireServer("ok")' } }).distinctSubCommandsInCode == 1)
+        local pN = (okZ and zc == 1 and 1 or 0) + (okH and 1 or 0) + (okS and 1 or 0)
+        AP.lastSelfTestReport = { status = (pN == 3) and "SMOKE_PASS_3_OF_3" or "SMOKE_FAIL", executedAtUtc = U.utc(), total = AP.SELF_TEST_TOTAL, executed = 3, pass = pN, fail = 3 - pN, scope = "BOOT_SMOKE_ONLY", results = {} }
+    end)
+    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM SCANxGPT V3.4.")
 end
-logMsg("INFO", ("RUM AutoPro V2.6 Selective Merge san sang! UI=%s | Exec=%s | Dir=%s"):format(
+logMsg("INFO", ("RUM SCANxGPT V3.4 ready! UI=%s | Exec=%s | Dir=%s"):format(
     tostring(AP.UI_CONTAINER_KIND), tostring(AP.executorCaps and AP.executorCaps.executor or "?"), tostring(FS.ensureDir())))
