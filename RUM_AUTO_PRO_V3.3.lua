@@ -137,12 +137,12 @@ if not LocalPlayer then
     end
 end
 if not LocalPlayer then
-    warn("[RUM AutoPro V3.1] Roblox client required.")
+    warn("[RUM AutoPro V3.3] Roblox client required.")
     return
 end
 local playerGui = LocalPlayer:WaitForChild("PlayerGui", 15)
 if not playerGui then
-    warn("[RUM AutoPro V3.1] Cannot access PlayerGui.")
+    warn("[RUM AutoPro V3.3] Cannot access PlayerGui.")
     return
 end
 
@@ -768,14 +768,15 @@ function AP.evaluateCoreReadinessContract(r, allCalls)
     local argsN = tonumber(r.argsN) or (r.sampleCalls and r.sampleCalls[1] and tonumber(r.sampleCalls[1].argsN)) or #params
     local hasInputSchema = (argsN == 0) or (#params > 0)
 
-    local pre = r.preconditions or ((type(allCalls) == "table" and r.remote) and FUZZ.learnPreconditions(r.remote, allCalls) or nil)
+    local pre = r.preconditions or ((type(allCalls) == "table" and r.remote and AP.Fuzz and type(AP.Fuzz.learnPreconditions) == "function") and AP.Fuzz.learnPreconditions(r.remote, allCalls) or nil)
     local succN = (type(pre) == "table" and tonumber(pre.successSamples)) or 0
     local failN = (type(pre) == "table" and tonumber(pre.failureSamples)) or 0
     local rulesN = (type(pre) == "table" and type(pre.numericRules) == "table") and #pre.numericRules or 0
     local hasPreconditions = (rulesN > 0) or (succN >= 1 and failN >= 1) or (succN >= 2)
 
     local diffKeysN = U.count(r.stateDiffKeys)
-    local hasStateData = (diffKeysN > 0) or (type(STATE.ramDataRef) == "table" and next(STATE.ramDataRef) ~= nil)
+    local ramRef = (AP.State and AP.State.ramDataRef) or nil
+    local hasStateData = (diffKeysN > 0) or (type(ramRef) == "table" and next(ramRef) ~= nil)
 
     local hasOutcome = (r.hasVerifiedPositive == true) or (r.hasVerifiedStateDiff == true) or (r.claimStatusObserved == true) or (r.actualRewardObserved == true) or (r.hasFailureSignals == true)
 
@@ -7246,7 +7247,7 @@ local function buildRemoteSummaryAndStarter(customRemotesList)
 
     local starter = {
         "-- ============================================================",
-        "-- RUM AUTO PRO V3.1 - PRECONDITION-AWARE AUTO STARTER TEMPLATE",
+        "-- RUM AUTO PRO V3.3 - PRECONDITION-AWARE AUTO STARTER TEMPLATE",
         "-- PlaceId : " .. tostring(AP.PLACE_ID) .. " (v" .. tostring(AP.PLACE_VERSION) .. ")",
         "-- Session : " .. AP.SESSION_ID,
         "-- Created : " .. U.utc(),
@@ -7300,7 +7301,7 @@ function AP.buildKaitunLoop(remotesSummary, actionMeta)
 
     local outLines = {
         "-- ============================================================",
-        "-- RUM AUTO PRO V3.1 - AUTO-DETECTED KAITUN LOOP (STANDALONE)",
+        "-- RUM AUTO PRO V3.3 - AUTO-DETECTED KAITUN LOOP (STANDALONE)",
         "-- PlaceId : " .. tostring(AP.PLACE_ID) .. " (v" .. tostring(AP.PLACE_VERSION) .. ")",
         "-- Session : " .. AP.SESSION_ID,
         "-- Created : " .. U.utc(),
@@ -7689,7 +7690,7 @@ function AP.exportAll(opts)
 
         local expDir = FS.ensureDir()
         local instrText = table.concat({
-            "=== RUM AUTO PRO V3.1 - ZIP EXPORT INSTRUCTIONS FOR AI ===",
+            "=== RUM AUTO PRO V3.3 - ZIP EXPORT INSTRUCTIONS FOR AI ===",
             "Thu muc xuat: " .. tostring(expDir),
             "Session     : " .. AP.SESSION_ID,
             "",
@@ -8694,7 +8695,7 @@ local testBtn    = mkBtn("TEST 50",  332, 126, 76, 28, PAL.sub, 10)
 -- Thanh trang thai 22px (5 trang thai ro rang)
 local statusBox = mk("Frame", main, { Position = UDim2.fromOffset(8, 160), Size = UDim2.new(1, -16, 0, 22), BackgroundColor3 = PAL.panel, BorderSizePixel = 0 })
 mk("UICorner", statusBox, { CornerRadius = UDim.new(0, 6) })
-local statusLbl = mk("TextLabel", statusBox, { Text = "[NO_SAMPLES] Ready V3.1.1 Unified.", Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -16, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = PAL.muted, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd })
+local statusLbl = mk("TextLabel", statusBox, { Text = "[NO_SAMPLES] Ready V3.3 Core-First.", Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -16, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = PAL.muted, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd })
 
 local STATE_COLORS = {
     NO_SAMPLES = PAL.muted,
@@ -8710,7 +8711,7 @@ local function syncPillAppearance()
     elseif AP.busy or FUZZ.running then
         pill.Text = "RUN"; pill.BackgroundColor3 = PAL.amber
     else
-        pill.Text = "V3.1"; pill.BackgroundColor3 = PAL.green
+        pill.Text = "V3.3"; pill.BackgroundColor3 = PAL.green
     end
 end
 onRunStateUi = function(rs)
@@ -8939,7 +8940,7 @@ else
         local okH = (SOS.hydrateRawArgs({ argsN = 1, argsJson = { "ping" } })[1] == "ping")
         local okS = (SRC.mineStaticSubCommands({ k = { path = "P", hash = "h", text = 'r:FireServer("ok")' } }).distinctSubCommandsInCode == 1)
         local pN = (okZ and zc == 1 and 1 or 0) + (okH and 1 or 0) + (okS and 1 or 0)
-        AP.lastSelfTestReport = { status = (pN == 3) and "SMOKE_PASS_3_OF_3" or "SMOKE_FAIL", executedAtUtc = U.utc(), total = 56, pass = pN, fail = 3 - pN, results = {} }
+        AP.lastSelfTestReport = { status = (pN == 3) and "SMOKE_PASS_3_OF_3" or "SMOKE_FAIL", executedAtUtc = U.utc(), total = 59, pass = pN, fail = 3 - pN, results = {} }
     end)
     AP.setRunState("NO_SAMPLES", "IDLE", "Ready V3.3 Core-First. Tap 1. REC then - to play.")
 end
