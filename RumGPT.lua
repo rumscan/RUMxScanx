@@ -1,8 +1,7 @@
 -- =====================================================================
--- RUM_SCANxGPT V3.4.0 - V3.3 Core First / UI & data-quality maintenance
--- Scope: UI preferences, UI task lifecycle, report accuracy, UTF-8 fallback,
--- export buffer cleanup, and resource diagnostics. Original gameplay/network
--- logic is unchanged. Static syntax checked; Roblox runtime not tested.
+-- RUM_SCANxGPT V3.4.1 - UI startup rollback / data-quality maintenance
+-- UI lifecycle restored from V3.3. No new settings reads or UI job manager.
+-- Original gameplay/network logic is unchanged. Roblox runtime not tested.
 -- Prior V3.2 / V3.3 changelog follows.
 -- Unified single-file scanner built on Auto Pro core + cherry-picked V9.15 & V11 Auto intelligence:
 --   * P0 Fixes (AP-P0-01..05): JSON sanitizer + field diagnostics, raw JSONL outcome lines,
@@ -189,8 +188,8 @@ do
 end
 
 local AP = {
-    VERSION = "3.4.0-scanxgpt",
-    SELF_TEST_TOTAL = 62,
+    VERSION = "3.4.1-ui-rollback",
+    SELF_TEST_TOTAL = 61,
     PLACE_ID = game.PlaceId,
     PLACE_VERSION = (function() local ok, v = pcall(function() return game.PlaceVersion end); return ok and tonumber(v) or 0 end)(),
     SESSION_ID = ("AP33_%d_%04d"):format(os.time(), math.random(0, 9999)),
@@ -214,7 +213,7 @@ local AP = {
     uiRoot = nil,
     executorCaps = nil,
     encodingAudit = {},
-    lastSelfTestReport = { status = "NOT_RUN", total = 62, executed = 0, pass = 0, fail = 0, executedAtUtc = nil, results = {} },
+    lastSelfTestReport = { status = "NOT_RUN", total = 61, executed = 0, pass = 0, fail = 0, executedAtUtc = nil, results = {} },
     closed = false,
     busy = false,
     connections = {},
@@ -452,82 +451,6 @@ end
 
 local FS = { dir = "", placeDir = "", filesWritten = {} }
 AP.Storage = FS
-
--- Versioned, validated UI-only settings. No external dependencies.
-AP.UiSettings = { schemaVersion = 1, logExpanded = true, maxLogLabels = 120 }
-function AP.validateUiSettings(raw)
-    raw = type(raw) == "table" and raw or {}
-    local max = tonumber(raw.maxLogLabels)
-    if not max or max ~= max or max == math.huge or max == -math.huge then max = 120 end
-    return {
-        schemaVersion = 1,
-        logExpanded = type(raw.logExpanded) ~= "boolean" or raw.logExpanded,
-        maxLogLabels = math.floor(math.max(30, math.min(200, max))),
-    }
-end
-function AP.loadUiSettings()
-    local defaults = AP.validateUiSettings(nil)
-    local path = AP.ROOT_FOLDER .. "/UI_Settings.json"
-    local raw
-    if type(readfile) == "function" then
-        local ok, text = pcall(readfile, path)
-        if ok and type(text) == "string" and #text <= 16384 then raw = U.jdec(text) end
-    end
-    AP.UiSettings = type(raw) == "table" and AP.validateUiSettings(raw) or defaults
-    return AP.UiSettings
-end
-function AP.saveUiSettings()
-    if type(writefile) ~= "function" then return false, "storage_unavailable" end
-    local ok, err = pcall(function()
-        if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder(AP.ROOT_FOLDER) then
-            makefolder(AP.ROOT_FOLDER)
-        end
-        local text = U.jenc(AP.validateUiSettings(AP.UiSettings))
-        assert(type(text) == "string", "settings_encode_failed")
-        writefile(AP.ROOT_FOLDER .. "/UI_Settings.json", text)
-    end)
-    return ok, err
-end
-
--- Only owns HUD jobs, not network/capture or gameplay tasks.
-AP.UiTasks = { jobs = {}, generation = 0, started = 0, finished = 0, failed = 0, cancelled = 0 }
-function AP.runUiTask(key, fn, deferred)
-    local mgr = AP.UiTasks
-    if AP.closed or mgr.jobs[key] then return false end
-    local job = { generation = mgr.generation, thread = nil }
-    mgr.jobs[key] = job
-    mgr.started = mgr.started + 1
-    local function run()
-        local function valid() return not AP.closed and job.generation == mgr.generation end
-        local ok, err = pcall(function() if valid() then fn(valid) end end)
-        if mgr.jobs[key] == job then mgr.jobs[key] = nil end
-        if job.generation == mgr.generation then
-            if ok then mgr.finished = mgr.finished + 1
-            else mgr.failed = mgr.failed + 1; mgr.lastError = tostring(err) end
-        end
-    end
-    local ok, th = pcall(deferred and task.defer or task.spawn, run)
-    if not ok then
-        mgr.jobs[key] = nil; mgr.failed = mgr.failed + 1; mgr.lastError = tostring(th)
-        return false
-    end
-    job.thread = th
-    return true
-end
-function AP.stopUiTasks()
-    local mgr = AP.UiTasks
-    mgr.generation = mgr.generation + 1
-    for key, job in pairs(mgr.jobs) do
-        if job.thread and type(task.cancel) == "function" then pcall(task.cancel, job.thread) end
-        mgr.cancelled = mgr.cancelled + 1
-        mgr.jobs[key] = nil
-    end
-end
-function AP.uiTaskReport()
-    local mgr = AP.UiTasks
-    return { active = U.count(mgr.jobs), started = mgr.started, finished = mgr.finished,
-        failed = mgr.failed, cancelled = mgr.cancelled, lastError = mgr.lastError }
-end
 
 function FS.caps()
     return {
@@ -1038,7 +961,6 @@ function PERF.report()
         },
         hookOverhead = { avgMs = hookS.avg, maxMs = hookS.max, p95Ms = hookS.p95, samples = hookS.samples, status = hookS.samples > 0 and "MEASURED" or "NO_SAMPLES" },
         stateSnapshotOverhead = { avgMs = snapS.avg, maxMs = snapS.max, p95Ms = snapS.p95, samples = snapS.samples, status = snapS.samples > 0 and "MEASURED" or "NO_SAMPLES" },
-        uiTasks = AP.uiTaskReport(),
         decompileOverhead = {
             totalSec = U.round(PERF.decompile.totalSec, 2),
             avgPerScript = (PERF.decompile.scriptsCount > 0) and U.round(PERF.decompile.totalSec / PERF.decompile.scriptsCount, 3) or 0,
@@ -7908,7 +7830,7 @@ function AP.exportAll(opts)
         local handoffLabel = handoffReady and "READY_FOR_HANDOFF" or (filesClean and "PARTIAL_NEEDS_MORE_PLAYTEST" or "NOT_READY_FOR_HANDOFF")
 
         local md = {
-            "# RUM SCANxGPT V3.4 - DATA HANDOFF PACK (5 Mandatory Core Pillars)",
+            "# RUM SCANxGPT V3.4.1 - DATA HANDOFF PACK (5 Mandatory Core Pillars)",
             "",
             ("- **HANDOFF_STATUS:** `%s` | **Validator:** `%s` | **Trace:** `%s` | **SelfTest:** `%s`"):format(
                 handoffLabel, valVerdict, tostring(validationReport and validationReport.traceVerdict or "SKIP"), tostring(AP.lastSelfTestReport and AP.lastSelfTestReport.status or "NOT_RUN")),
@@ -8626,12 +8548,7 @@ function AP.runSelfTests()
         local sample = string.char(195, 169, 226, 130, 172, 240, 159, 152, 128)
         return U.safeJsonText(sample) == sample and U.safeJsonText(string.char(255, 0, 65)) == "??A", "utf8"
     end }
-    tests[#tests + 1] = { "61. UI settings validation and defaults", function()
-        local a = AP.validateUiSettings({ logExpanded = false, maxLogLabels = 99999 })
-        local b = AP.validateUiSettings({ logExpanded = "false", maxLogLabels = "invalid" })
-        return a.logExpanded == false and a.maxLogLabels == 200 and b.logExpanded == true and b.maxLogLabels == 120, "settings"
-    end }
-    tests[#tests + 1] = { "62. Self-test inventory matches metadata", function()
+    tests[#tests + 1] = { "61. Self-test inventory matches metadata", function()
         return #tests == AP.SELF_TEST_TOTAL, tostring(#tests)
     end }
     local pass, fail, results = 0, 0, {}
@@ -8673,7 +8590,7 @@ local PAL = {
 local function mk(cls, parent, props) local o = Instance.new(cls); for k, v in pairs(props or {}) do o[k] = v end; o.Parent = parent; return o end
 
 local BASE_W, FULL_H, COMPACT_H = 416, 304, 188
-local logExpanded = AP.loadUiSettings().logExpanded
+local logExpanded = true
 
 local sg = Instance.new("ScreenGui")
 sg.Name = "RUM_AutoPro_V3_UI"
@@ -8700,13 +8617,13 @@ do
 end
 AP.uiRoot = sg
 
-local main = mk("Frame", sg, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(BASE_W, logExpanded and FULL_H or COMPACT_H), BackgroundColor3 = PAL.bg, BorderSizePixel = 0, Active = true, ClipsDescendants = true })
+local main = mk("Frame", sg, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(BASE_W, FULL_H), BackgroundColor3 = PAL.bg, BorderSizePixel = 0, Active = true, ClipsDescendants = true })
 mk("UICorner", main, { CornerRadius = UDim.new(0, 10) })
 mk("UIStroke", main, { Color = PAL.border, Thickness = 1 })
 local mainScale = mk("UIScale", main, { Scale = 1 })
 
 -- Floating Pill (48x48px, hien thi trang thai REC/RUN/V2.5 khi thu gon)
-local pill = mk("TextButton", sg, { Text = "V3.4", Position = UDim2.fromOffset(10, 56), Size = UDim2.fromOffset(48, 48), BackgroundColor3 = PAL.green, TextColor3 = PAL.text, Font = Enum.Font.GothamBold, TextSize = 11, Visible = false, BorderSizePixel = 0, AutoButtonColor = true })
+local pill = mk("TextButton", sg, { Text = "V3.4.1", Position = UDim2.fromOffset(10, 56), Size = UDim2.fromOffset(48, 48), BackgroundColor3 = PAL.green, TextColor3 = PAL.text, Font = Enum.Font.GothamBold, TextSize = 11, Visible = false, BorderSizePixel = 0, AutoButtonColor = true })
 mk("UICorner", pill, { CornerRadius = UDim.new(1, 0) })
 mk("UIStroke", pill, { Color = PAL.border, Thickness = 1.5 })
 local pillScale = mk("UIScale", pill, { Scale = 1 })
@@ -8740,10 +8657,10 @@ end
 -- Header gon 36px voi 3 nut ngon tay: LOG, -, X
 local hdr = mk("Frame", main, { Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = PAL.panel, BorderSizePixel = 0, Active = true })
 mk("UICorner", hdr, { CornerRadius = UDim.new(0, 10) })
-mk("TextLabel", hdr, { Text = "RUM SCANxGPT V3.4", Position = UDim2.fromOffset(10, 4), Size = UDim2.new(1, -138, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = PAL.accent, TextXAlignment = Enum.TextXAlignment.Left })
+mk("TextLabel", hdr, { Text = "RUM SCANxGPT V3.4.1", Position = UDim2.fromOffset(10, 4), Size = UDim2.new(1, -138, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = PAL.accent, TextXAlignment = Enum.TextXAlignment.Left })
 mk("TextLabel", hdr, { Text = ("Unified Mobile+PC | UI: %s"):format(tostring(uiContainerKind)), Position = UDim2.fromOffset(10, 20), Size = UDim2.new(1, -138, 0, 13), BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 9, TextColor3 = PAL.muted, TextXAlignment = Enum.TextXAlignment.Left })
 
-local logToggleBtn = mk("TextButton", hdr, { Text = logExpanded and "LOG:ON" or "LOG:OFF", Position = UDim2.new(1, -124, 0, 4), Size = UDim2.fromOffset(52, 28), BackgroundColor3 = logExpanded and PAL.blue or PAL.sub, TextColor3 = PAL.text, Font = Enum.Font.GothamBold, TextSize = 10, BorderSizePixel = 0 })
+local logToggleBtn = mk("TextButton", hdr, { Text = "LOG:ON", Position = UDim2.new(1, -124, 0, 4), Size = UDim2.fromOffset(52, 28), BackgroundColor3 = PAL.blue, TextColor3 = PAL.text, Font = Enum.Font.GothamBold, TextSize = 10, BorderSizePixel = 0 })
 mk("UICorner", logToggleBtn, { CornerRadius = UDim.new(0, 6) })
 local minBtn = mk("TextButton", hdr, { Text = "-", Position = UDim2.new(1, -66, 0, 4), Size = UDim2.fromOffset(28, 28), BackgroundColor3 = PAL.sub, TextColor3 = PAL.text, Font = Enum.Font.GothamBold, TextSize = 16, BorderSizePixel = 0 })
 mk("UICorner", minBtn, { CornerRadius = UDim.new(0, 6) })
@@ -8840,7 +8757,7 @@ local function syncPillAppearance()
     elseif AP.busy or FUZZ.running then
         pill.Text = "RUN"; pill.BackgroundColor3 = PAL.amber
     else
-        pill.Text = "V3.4"; pill.BackgroundColor3 = PAL.green
+        pill.Text = "V3.4.1"; pill.BackgroundColor3 = PAL.green
     end
 end
 onRunStateUi = function(rs)
@@ -8851,7 +8768,7 @@ onRunStateUi = function(rs)
 end
 
 -- Khung log cuon co the an/hien bang nut LOG:ON / LOG:OFF
-local logFrame = mk("ScrollingFrame", main, { Visible = logExpanded, Position = UDim2.fromOffset(8, 188), Size = UDim2.new(1, -16, 1, -196), BackgroundColor3 = PAL.panel, BorderSizePixel = 0, ScrollBarThickness = 4, ScrollingDirection = Enum.ScrollingDirection.Y, AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.fromOffset(0, 0) })
+local logFrame = mk("ScrollingFrame", main, { Position = UDim2.fromOffset(8, 188), Size = UDim2.new(1, -16, 1, -196), BackgroundColor3 = PAL.panel, BorderSizePixel = 0, ScrollBarThickness = 4, ScrollingDirection = Enum.ScrollingDirection.Y, AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.fromOffset(0, 0) })
 mk("UICorner", logFrame, { CornerRadius = UDim.new(0, 7) })
 mk("UIPadding", logFrame, { PaddingTop = UDim.new(0, 5), PaddingBottom = UDim.new(0, 5), PaddingLeft = UDim.new(0, 7), PaddingRight = UDim.new(0, 7) })
 mk("UIListLayout", logFrame, { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) })
@@ -8865,14 +8782,12 @@ onLogUi = function(entry)
     local col = (entry.level == "ERROR") and PAL.red or ((entry.level == "WARN") and PAL.amber or PAL.text)
     local lbl = mk("TextLabel", logFrame, { LayoutOrder = logOrder, Size = UDim2.new(1, -6, 0, 14), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Font = Enum.Font.Code, TextSize = 10, TextColor3 = col, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, Text = ("[%s] %s"):format(entry.t, entry.text) })
     uiLogLabels[#uiLogLabels + 1] = lbl
-    if #uiLogLabels > AP.UiSettings.maxLogLabels then
+    if #uiLogLabels > 120 then
         local oldLbl = table.remove(uiLogLabels, 1)
         pcall(function() oldLbl:Destroy() end)
     end
     if logExpanded then
-        AP.runUiTask("log_scroll", function(valid)
-            if valid() and logExpanded then logFrame.CanvasPosition = Vector2.new(0, math.max(0, logFrame.AbsoluteCanvasSize.Y - logFrame.AbsoluteWindowSize.Y)) end
-        end, true)
+        task.defer(function() if not AP.closed then logFrame.CanvasPosition = Vector2.new(0, math.max(0, logFrame.AbsoluteCanvasSize.Y - logFrame.AbsoluteWindowSize.Y)) end end)
     end
 end
 
@@ -8882,8 +8797,6 @@ addConn(logToggleBtn.MouseButton1Click, function()
     main.Size = UDim2.fromOffset(BASE_W, logExpanded and FULL_H or COMPACT_H)
     logToggleBtn.Text = logExpanded and "LOG:ON" or "LOG:OFF"
     logToggleBtn.BackgroundColor3 = logExpanded and PAL.blue or PAL.sub
-    AP.UiSettings.logExpanded = logExpanded
-    AP.saveUiSettings()
     updateResponsiveScale()
 end)
 
@@ -8893,20 +8806,8 @@ function AP.cleanup()
     if AP.closed then return end
     AP.closed = true; FUZZ.emergencyStop = true
     pcall(REC.stop); pcall(SPY.stop); pcall(SOS.save)
-    AP.stopUiTasks()
-    AP.saveUiSettings()
-    AP.uiCleanupReport = { disconnected = 0, disconnectFailed = 0, uiDestroyed = false }
-    for _, c in ipairs(AP.connections) do
-        local ok = pcall(function() c:Disconnect() end)
-        local key = ok and "disconnected" or "disconnectFailed"
-        AP.uiCleanupReport[key] = AP.uiCleanupReport[key] + 1
-    end
-    table.clear(AP.connections)
-    onLogUi = nil; onRunStateUi = nil
-    local ok = pcall(function() sg:Destroy() end)
-    AP.uiCleanupReport.uiDestroyed = ok
-    table.clear(uiLogLabels)
-    AP.UI = nil; AP.uiRoot = nil
+    for _, c in ipairs(AP.connections) do pcall(function() c:Disconnect() end) end
+    pcall(function() sg:Destroy() end)
 end
 pcall(function() if type(getgenv) == "function" then getgenv().RUMAutoProClose = AP.cleanup end end)
 addConn(closeBtn.MouseButton1Click, AP.cleanup)
@@ -9058,8 +8959,8 @@ addConn(testBtn.MouseButton1Click, function()
     AP.setRunState((f == 0) and "COMPLETED" or "ERROR", "SELFTEST", ("Self-Test: %d PASS / %d FAIL"):format(p, f))
 end)
 
-AP.runUiTask("hud_stats", function(valid)
-    while valid() do
+task.spawn(function()
+    while not AP.closed do
         local okM, kb = pcall(collectgarbage, "count")
         local mb = (okM and type(kb) == "number") and U.round(kb / 1024, 1) or 0
         local fm = FUZZ.getFuzzMetrics()
@@ -9087,7 +8988,7 @@ else
         local pN = (okZ and zc == 1 and 1 or 0) + (okH and 1 or 0) + (okS and 1 or 0)
         AP.lastSelfTestReport = { status = (pN == 3) and "SMOKE_PASS_3_OF_3" or "SMOKE_FAIL", executedAtUtc = U.utc(), total = AP.SELF_TEST_TOTAL, executed = 3, pass = pN, fail = 3 - pN, scope = "BOOT_SMOKE_ONLY", results = {} }
     end)
-    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM SCANxGPT V3.4.")
+    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM SCANxGPT V3.4.1.")
 end
-logMsg("INFO", ("RUM SCANxGPT V3.4 ready! UI=%s | Exec=%s | Dir=%s"):format(
+logMsg("INFO", ("RUM SCANxGPT V3.4.1 ready! UI=%s | Exec=%s | Dir=%s"):format(
     tostring(AP.UI_CONTAINER_KIND), tostring(AP.executorCaps and AP.executorCaps.executor or "?"), tostring(FS.ensureDir())))
