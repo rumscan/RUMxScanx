@@ -1,5 +1,5 @@
 -- =====================================================================
--- RUM AUTO PRO V3.1 UNIFIED PATCHED (DEEP-AUDITED | MOBILE + PC | DELTA READY)
+-- RUM AUTO PRO V3.1.1 UNIFIED PATCHED (SYNTAX-VERIFIED | MOBILE + PC | DELTA READY)
 -- Unified single-file scanner built on Auto Pro core + cherry-picked V9.15 & V11 Auto intelligence:
 --   * P0 Fixes (AP-P0-01..05): JSON sanitizer + field diagnostics, raw JSONL outcome lines,
 --     immutable spill snapshot + post-export rotation, post-audit Readiness sync, Handoff Gate
@@ -185,7 +185,7 @@ do
 end
 
 local AP = {
-    VERSION = "3.1.0-unified-patched",
+    VERSION = "3.1.1-unified-patched",
     PLACE_ID = game.PlaceId,
     PLACE_VERSION = (function() local ok, v = pcall(function() return game.PlaceVersion end); return ok and tonumber(v) or 0 end)(),
     SESSION_ID = ("AP31_%d_%04d"):format(os.time(), math.random(0, 9999)),
@@ -3830,8 +3830,8 @@ function REC.start()
             task.wait(1.5)
         end
     end)
-    -- Watch minigame/timing UI bars (Train x2 / Perfect Shot / Wheel / Meter) when visible
-    local MG_KW = { "minigame", "shot", "train", "meter", "bar", "needle", "cursor", "pointer", "timing", "power", "wheel", "spin", "x2", "perfect", "sweetspot", "zone" }
+    -- Watch minigame/timing UI indicators (Train x2 / Perfect Shot / Wheel / Sweetspot) only when visible
+    local MG_KW = { "minigame", "perfectshot", "perfect_shot", "trainx2", "train_x2", "needle", "timingcursor", "timing_bar", "timingbar", "sweetspot", "spinwheel", "wheelpointer", "shotmeter", "powermeter", "x2zone", "x2_zone" }
     local function looksLikeMinigame(inst)
         local l = tostring(inst.Name or ""):lower()
         for _, kw in ipairs(MG_KW) do if l:find(kw, 1, true) then return true end end
@@ -3841,7 +3841,9 @@ function REC.start()
     local function watchMinigameObj(obj)
         if inOwnUi(obj) or not obj:IsA("GuiObject") or not looksLikeMinigame(obj) then return end
         rConn(obj:GetPropertyChangedSignal("Position"), function()
-            if #TRACK.minigameSamples >= 400 then return end
+            if not obj.Visible or #TRACK.minigameSamples >= 400 then return end
+            local sgAnc = obj:FindFirstAncestorOfClass("ScreenGui")
+            if sgAnc and not sgAnc.Enabled then return end
             local now = os.clock()
             if (now - (mgLastSample[obj] or 0)) < 0.08 then return end
             mgLastSample[obj] = now
@@ -7155,9 +7157,7 @@ function AP.exportAll(opts)
                     if lOc then fallbackLines[#fallbackLines + 1] = U.redact(lOc) end
                 end
             end
-            rawSnapshotText = (#fallbackLines > 0) and (table.concat(fallbackLines, "
-") .. "
-") or ""
+            rawSnapshotText = (#fallbackLines > 0) and (table.concat(fallbackLines, "\n") .. "\n") or ""
         end
 
         if not opts.skipRefresh then
@@ -7200,8 +7200,7 @@ function AP.exportAll(opts)
             local rawRes = FS.writeVerified("01b_REMOTES_RAW.jsonl", rawSnapshotText, { role = "remotes_raw_jsonl", noRedact = true, backend = opts.backend })
             rawRes.immutableSnapshot = true
             local lineCnt = 0
-            for _ in rawSnapshotText:gmatch("[^
-]+") do lineCnt = lineCnt + 1 end
+            for _ in rawSnapshotText:gmatch("[^\r\n]+") do lineCnt = lineCnt + 1 end
             rawRes.lines = lineCnt
             pushFile(rawRes)
         end
@@ -8104,7 +8103,7 @@ end
 -- Header gon 36px voi 3 nut ngon tay: LOG, -, X
 local hdr = mk("Frame", main, { Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = PAL.panel, BorderSizePixel = 0, Active = true })
 mk("UICorner", hdr, { CornerRadius = UDim.new(0, 10) })
-mk("TextLabel", hdr, { Text = "RUM AUTO PRO V3.1", Position = UDim2.fromOffset(10, 4), Size = UDim2.new(1, -138, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = PAL.accent, TextXAlignment = Enum.TextXAlignment.Left })
+mk("TextLabel", hdr, { Text = "RUM AUTO PRO V3.1.1", Position = UDim2.fromOffset(10, 4), Size = UDim2.new(1, -138, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = PAL.accent, TextXAlignment = Enum.TextXAlignment.Left })
 mk("TextLabel", hdr, { Text = ("Unified Mobile+PC | UI: %s"):format(tostring(uiContainerKind)), Position = UDim2.fromOffset(10, 20), Size = UDim2.new(1, -138, 0, 13), BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 9, TextColor3 = PAL.muted, TextXAlignment = Enum.TextXAlignment.Left })
 
 local logToggleBtn = mk("TextButton", hdr, { Text = "LOG:ON", Position = UDim2.new(1, -124, 0, 4), Size = UDim2.fromOffset(52, 28), BackgroundColor3 = PAL.blue, TextColor3 = PAL.text, Font = Enum.Font.GothamBold, TextSize = 10, BorderSizePixel = 0 })
@@ -8188,7 +8187,7 @@ local testBtn    = mkBtn("TEST 50",  332, 126, 76, 28, PAL.sub, 10)
 -- Thanh trang thai 22px (5 trang thai ro rang)
 local statusBox = mk("Frame", main, { Position = UDim2.fromOffset(8, 160), Size = UDim2.new(1, -16, 0, 22), BackgroundColor3 = PAL.panel, BorderSizePixel = 0 })
 mk("UICorner", statusBox, { CornerRadius = UDim.new(0, 6) })
-local statusLbl = mk("TextLabel", statusBox, { Text = "[NO_SAMPLES] Ready V3.1 Unified.", Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -16, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = PAL.muted, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd })
+local statusLbl = mk("TextLabel", statusBox, { Text = "[NO_SAMPLES] Ready V3.1.1 Unified.", Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -16, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = PAL.muted, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd })
 
 local STATE_COLORS = {
     NO_SAMPLES = PAL.muted,
@@ -8427,7 +8426,7 @@ if not okSpy then
     AP.setRunState("ERROR", "BOOT", "SPY.start loi: " .. tostring(errSpy))
     logMsg("ERROR", "SPY.start loi: " .. tostring(errSpy))
 else
-    AP.setRunState("NO_SAMPLES", "IDLE", "Ready V3.1 Unified. Tap 1. REC then - to play.")
+    AP.setRunState("NO_SAMPLES", "IDLE", "Ready V3.1.1 Unified. Tap 1. REC then - to play.")
 end
-logMsg("INFO", ("RUM AutoPro V3.1 Unified ready! UI=%s | Exec=%s | Dir=%s"):format(
+logMsg("INFO", ("RUM AutoPro V3.1.1 Unified ready! UI=%s | Exec=%s | Dir=%s"):format(
     tostring(AP.UI_CONTAINER_KIND), tostring(AP.executorCaps and AP.executorCaps.executor or "?"), tostring(FS.ensureDir())))
