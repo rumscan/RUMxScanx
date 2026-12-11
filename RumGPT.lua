@@ -10396,6 +10396,264 @@ AP.runUiTask("hud_stats",function(valid)
         task.wait(1.5)
     end
 end)
+-- =====================================================================
+-- 13G. INPUT DEBUG (PASSIVE ONLY; NO INPUT INJECTION OR GAMEPLAY CHANGES)
+-- Separate local JSONL, existing LOG console, bounded sampling.
+-- =====================================================================
+do
+    local D = {schema="RUM_INPUT_DEBUG_V1", queue={}, seq=0, dropped=0,
+        written=0, writeFailures=0, bytes=0, active={}, pending={},
+        started=os.clock(), path=nil, storage="PENDING", lastUi=0}
+    AP.InputDebug = D
+    local function safe(fn, fallback)
+        local ok, val = pcall(fn)
+        if ok then return val end
+        return fallback
+    end
+    local function clean(v, limit)
+        return U.safeJsonText(U.redact(tostring(v or ""))):sub(1, limit or 400)
+    end
+    local function vec(v)
+        if not v then return nil end
+        return {x=U.round(v.X,2),y=U.round(v.Y,2),z=v.Z and U.round(v.Z,2) or nil}
+    end
+    -- Vector2 has no Z property; use separate 2D serializer.
+    local function xy(v) return {x=U.round(v.X,2),y=U.round(v.Y,2)} end
+    local function boxInfo(gui,p)
+        if not gui then return nil end
+        return safe(function()
+            local a,s=gui.AbsolutePosition,gui.AbsoluteSize
+            local visible=gui.Visible
+            return {visible=visible, active=gui.Active, pos=xy(a),size=xy(s),
+                inside=visible and p.X>=a.X and p.Y>=a.Y and p.X<a.X+s.X and p.Y<a.Y+s.Y}
+        end,nil)
+    end
+    local function characterSample()
+        return safe(function()
+            local c=LocalPlayer.Character
+            local h=c and c:FindFirstChildOfClass("Humanoid")
+            local r=c and c:FindFirstChild("HumanoidRootPart")
+            if not h then return {available=false} end
+            return {available=true,move=vec(h.MoveDirection),moveMagnitude=U.round(h.MoveDirection.Magnitude,3),
+                position=r and vec(r.Position) or nil,velocity=r and vec(r.AssemblyLinearVelocity) or nil,
+                anchored=r and r.Anchored or false,walkSpeed=h.WalkSpeed,health=h.Health,
+                platformStand=h.PlatformStand,sit=h.Sit,state=tostring(h:GetState())}
+        end,{available=false,readError=true})
+    end
+    local function context(p)
+        local ui=AP.UI or {}
+        local rs=AP.runState or {}
+        local a=AP.AntiAFK or {}
+        local c={main=boxInfo(ui.main,p),mini=boxInfo(ui.pill,p),
+            screenEnabled=safe(function() return ui.root.Enabled end,nil),
+            menuOpen=safe(function() return game:GetService("GuiService").MenuIsOpen end,nil),
+            textBoxFocused=safe(function() return UserInputService:GetFocusedTextBox()~=nil end,nil),
+            runPhase=rs.phase,runState=rs.state,recording=REC.active,scannerBusy=AP.busy,
+            afkEnabled=a.enabled,afkAttempts=a.attempts,afkAccepted=a.accepted,
+            afkLastError=a.lastError and clean(a.lastError,240) or nil,
+            character=characterSample()}
+        local ok,hits=pcall(function()
+            return playerGui:GetGuiObjectsAtPosition(math.floor(p.X),math.floor(p.Y))
+        end)
+        c.hitTestScope="PlayerGui; raw input coordinates; not proof of input capture"
+        c.hitTestOk=ok
+        c.hits={}
+        if ok and type(hits)=="table" then
+            c.hitCount=#hits
+            for i=1,math.min(5,#hits) do
+                local g=hits[i]
+                c.hits[i]=safe(function()
+                    return {path=clean(U.safePath(g),200),class=g.ClassName,active=g.Active,visible=g.Visible,
+                        interactable=safe(function() return g.Interactable end,nil),
+                        modal=safe(function() if g:IsA("GuiButton") then return g.Modal end end,nil),
+                        zIndex=g.ZIndex,ownUI=ui.root and g:IsDescendantOf(ui.root) or false}
+                end,{readError=true})
+            end
+        elseif not ok then c.hitTestError=clean(hits,240) end
+        return c
+    end
+    local function emit(kind,data,uiText,level)
+        if AP.closed then return end
+        D.seq=D.seq+1
+        if #D.queue>=512 then D.dropped=D.dropped+1;return end
+        D.queue[#D.queue+1]={schema=D.schema,seq=D.seq,t=U.round(os.clock()-D.started,3),utc=U.utc(),
+            kind=kind,data=data or {},uiText=uiText,level=level or "INFO"}
+    end
+    local function show(msg,level)
+        -- Existing console only: do not add these records to gameplay/AP.logs.
+        if onLogUi and not AP.closed then
+            pcall(onLogUi,{t=os.date("%H:%M:%S"),level=level or "INFO",text="[INPUT DEBUG] "..msg})
+        end
+    end
+    local function pos(inp) return Vector2.new(inp.Position.X,inp.Position.Y) end
+    local function isPress(inp)
+        return inp.UserInputType==Enum.UserInputType.Touch or inp.UserInputType==Enum.UserInputType.MouseButton1
+    end
+    local function hitName(ctx)
+        local h=ctx.hits and ctx.hits[1]
+        if h and h.path then return h.path:sub(-70) end
+        return ctx.hitTestOk and "none" or "unavailable"
+    end
+    local function ownHit(ctx)
+        return (ctx.main and ctx.main.inside) or (ctx.mini and ctx.mini.inside) or false
+    end
+    local nextId=0
+    local mouse=nil
+    addConn(UserInputService.InputBegan,function(inp,processed)
+        if AP.closed or not isPress(inp) then return end
+        local p=pos(inp)
+        nextId=nextId+1
+        local g={id=nextId,started=os.clock(),p=p,last=p,changes=0,maxDistance=0,
+            kind=tostring(inp.UserInputType),processed=processed,ctx=context(p)}
+        D.active[inp]=g
+        if inp.UserInputType==Enum.UserInputType.MouseButton1 then mouse=g end
+        emit("INPUT_BEGIN",{id=g.id,input=g.kind,processed=processed,position=xy(p),context=g.ctx})
+    end)
+    addConn(UserInputService.InputChanged,function(inp,processed)
+        if AP.closed then return end
+        local g=D.active[inp]
+        if not g and inp.UserInputType==Enum.UserInputType.MouseMovement then g=mouse end
+        if not g then return end
+        local p=pos(inp)
+        g.last=p;g.changes=g.changes+1;g.lastProcessed=processed
+        g.maxDistance=math.max(g.maxDistance,(p-g.p).Magnitude)
+        -- No log/file operation per movement event.
+    end)
+    addConn(UserInputService.InputEnded,function(inp,processed)
+        if AP.closed or not isPress(inp) then return end
+        local g=D.active[inp]
+        D.active[inp]=nil
+        if inp.UserInputType==Enum.UserInputType.MouseButton1 then mouse=nil end
+        local p=pos(inp)
+        local ctx=context(p)
+        if not g then
+            emit("INPUT_END_WITHOUT_BEGIN",{input=tostring(inp.UserInputType),processed=processed,position=xy(p),context=ctx},
+                "END without BEGIN; processed="..tostring(processed),"WARN")
+            return
+        end
+        local dist=math.max(g.maxDistance,(p-g.p).Magnitude)
+        local typ=dist>=8 and "DRAG" or "TAP"
+        emit("INPUT_END",{id=g.id,input=g.kind,gesture=typ,duration=U.round(os.clock()-g.started,3),
+            processedBegin=g.processed,processedEnd=processed,processedLastChange=g.lastProcessed,
+            changes=g.changes,distance=U.round(dist,1),position=xy(p),context=ctx},
+            ("%s #%d | processed=%s/%s | ownUI=%s | hit=%s"):format(typ,g.id,tostring(g.processed),tostring(processed),tostring(ownHit(g.ctx)),hitName(g.ctx)))
+        if #D.pending<32 then D.pending[#D.pending+1]={id=g.id,due=os.clock()+0.4,before=g.ctx.character} end
+    end)
+    addConn(UserInputService.WindowFocusReleased,function()
+        local n=0
+        for _ in pairs(D.active) do n=n+1 end
+        D.active={};mouse=nil
+        emit("FOCUS_LOST",{cancelledGestures=n},"Window focus lost", "WARN")
+    end)
+    addConn(UserInputService.WindowFocused,function() emit("FOCUS_GAINED",{},"Window focus gained") end)
+    if LogService then
+        addConn(LogService.MessageOut,function(message,typ)
+            if AP.closed then return end
+            if typ~=Enum.MessageType.MessageError and typ~=Enum.MessageType.MessageWarning then return end
+            local msg=clean(message,1200)
+            if msg:find("[INPUT DEBUG]",1,true) then return end
+            local lv=typ==Enum.MessageType.MessageError and "ERROR" or "WARN"
+            emit("CLIENT_"..lv,{message=msg,messageType=tostring(typ)},msg:sub(1,230),lv)
+        end)
+    end
+    local peakDt,frames=0,0
+    local rs=game:GetService("RunService")
+    addConn(rs.Heartbeat,function(dt) peakDt=math.max(peakDt,dt);frames=frames+1 end)
+    local function prepareStorage()
+        if type(appendfile)~="function" or type(writefile)~="function" then D.storage="MEMORY_ONLY";return end
+        local dir=FS.ensureDir()
+        local path=AP.SESSION_ID.."_INPUT_DEBUG.jsonl"
+        if dir~="" then
+            local ok=pcall(function()
+                local debugDir=dir.."/debug"
+                if not isfolder(debugDir) then makefolder(debugDir) end
+                path=debugDir.."/INPUT_DEBUG.jsonl"
+            end)
+            if not ok then path=dir.."/INPUT_DEBUG.jsonl" end
+        end
+        local ok=pcall(writefile,path,"")
+        if ok then D.path=path;D.storage="LOCAL_JSONL" else D.storage="MEMORY_ONLY" end
+    end
+    local function flush()
+        if #D.queue==0 then return end
+        local n=math.min(128,#D.queue)
+        local lines={}
+        for i=1,n do
+            local e=D.queue[i]
+            if e.uiText and not e.shown then
+                -- At most 5 routine console messages/s; keep detailed records on disk.
+                if e.level=="ERROR" or e.level=="WARN" or os.clock()-D.lastUi>=0.2 then
+                    show(e.uiText,e.level);D.lastUi=os.clock()
+                end
+                e.shown=true
+            end
+            local line=U.jenc({schema=e.schema,seq=e.seq,t=e.t,utc=e.utc,kind=e.kind,data=e.data})
+            if line then lines[#lines+1]=line else D.dropped=D.dropped+1 end
+        end
+        local chunk=table.concat(lines,"\n").."\n"
+        if D.storage=="LOCAL_JSONL" and D.bytes+#chunk>2*1024*1024 then
+            D.storage="FILE_LIMIT";show("2 MB debug limit reached; live console only","WARN")
+        end
+        if D.storage=="LOCAL_JSONL" then
+            local ok=pcall(appendfile,D.path,chunk)
+            if not ok then
+                D.writeFailures=D.writeFailures+1
+                -- Do not retry ambiguous appends (may already be partially written).
+                D.storage="WRITE_FAILED"
+                show("Debug append failed; file may be incomplete; live console only","WARN")
+            else D.written=D.written+#lines;D.bytes=D.bytes+#chunk end
+        end
+        -- Keep a bounded recent-history buffer for memory-only fallback.
+        D.recent=D.recent or {}
+        for i=1,n do
+            D.recent[#D.recent+1]=D.queue[i]
+            if #D.recent>128 then table.remove(D.recent,1) end
+        end
+        for _=1,n do table.remove(D.queue,1) end
+    end
+    emit("DEBUG_START",{scope="passive pointer + public GUI hit test + client errors + movement samples",
+        uiContainer=AP.UI_CONTAINER_KIND,placeId=AP.PLACE_ID})
+    AP.runUiTask("input_debug",function(valid)
+        task.wait(0.5)
+        if not valid() then return end
+        prepareStorage()
+        show("ON | "..(D.path or D.storage))
+        local lastPerf=os.clock()
+        local reportedDrops=0
+        while valid() do
+            local now=os.clock()
+            for i=#D.pending,1,-1 do
+                local p=D.pending[i]
+                if now>=p.due then
+                    local after=characterSample()
+                    emit("POST_INPUT_SAMPLE",{id=p.id,before=p.before,after=after,
+                        note="Observed state only; not proof of action success"})
+                    table.remove(D.pending,i)
+                end
+            end
+            for inp,g in pairs(D.active) do
+                if now-g.started>30 then
+                    D.active[inp]=nil;if mouse==g then mouse=nil end
+                    emit("INPUT_TIMEOUT",{id=g.id,changes=g.changes},"No END for input #"..g.id,"WARN")
+                end
+            end
+            if now-lastPerf>=2 then
+                local dt=now-lastPerf
+                emit("HEARTBEAT_SAMPLE",{seconds=U.round(dt,2),frames=frames,fpsApprox=U.round(frames/dt,1),
+                    maxFrameGapMs=U.round(peakDt*1000,1),dropped=D.dropped,writeFailures=D.writeFailures},
+                    peakDt>=0.25 and ("Frame gap %.0f ms"):format(peakDt*1000) or nil,peakDt>=0.25 and "WARN" or "INFO")
+                peakDt=0;frames=0;lastPerf=now
+            end
+            if D.dropped>reportedDrops then
+                reportedDrops=D.dropped;show("Debug buffer/encoding drops="..reportedDrops,"WARN")
+            end
+            flush()
+            task.wait(0.5)
+        end
+    end,true)
+end
+
+
 AntiAFK.start()
 local okSpy, errSpy = pcall(SPY.start)
 if not okSpy or not SPY.enabled then
