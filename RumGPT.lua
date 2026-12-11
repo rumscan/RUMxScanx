@@ -1424,7 +1424,7 @@ function AP.setRunState(state, phase, detail)
 end
 
 -- V3.9.5: Real-Time Playtest Progress & Action Lock-In Indicator (0% -> 100%)
-AP.playtestProgress = { pct = 0, phase = "IDLE", waitingAction = nil, lastResult = nil, updatedAt = 0 }
+AP.playtestProgress = { pct = 0, stage = "IDLE", waitingAction = nil, lastResult = nil, updatedAt = 0 }
 local onPlaytestProgressUi = nil
 
 function AP.computePlaytestProgress(opts)
@@ -1470,18 +1470,42 @@ function AP.computePlaytestProgress(opts)
     }
 end
 
+-- Progress is a display-only notification. Producers do not compute or render UI.
 function AP.notifyPlaytestAction(stage, actionLabel, outcomeTag)
-    local p = AP.computePlaytestProgress()
-    AP.playtestProgress = {
-        pct = p.pct,
-        stage = stage, -- "WAITING" | "DONE" | "IDLE"
-        actionLabel = tostring(actionLabel or ""),
+    if AP.closed then return end
+    AP.pendingPlaytestProgress = {
+        stage = stage,
+        actionLabel = actionLabel or "",
         outcomeTag = outcomeTag,
-        nextHint = p.nextHint,
         updatedAt = os.clock(),
     }
-    if onPlaytestProgressUi then pcall(onPlaytestProgressUi, AP.playtestProgress) end
-    return AP.playtestProgress
+    return AP.pendingPlaytestProgress
+end
+
+-- Called only by the HUD worker. Latest-event coalescing is for display only.
+function AP.refreshPlaytestProgress(now)
+    if AP.closed then return false end
+    now = now or os.clock()
+    local pending = AP.pendingPlaytestProgress
+    local old = AP.playtestProgress
+    if not pending and now - (old.updatedAt or 0) < 1.5 then return false end
+    AP.pendingPlaytestProgress = nil
+    local event = pending or {stage = "IDLE", actionLabel = "", updatedAt = now}
+    if now - event.updatedAt > 1.5 then
+        event = {stage = "IDLE", actionLabel = "", updatedAt = now}
+    end
+    local p = AP.computePlaytestProgress()
+    AP.playtestProgress = {
+        pct = p.pct, stage = event.stage,
+        actionLabel = tostring(event.actionLabel or ""),
+        outcomeTag = event.outcomeTag, nextHint = p.nextHint,
+        updatedAt = now,
+    }
+    if onPlaytestProgressUi then
+        local ok, err = pcall(onPlaytestProgressUi, AP.playtestProgress)
+        if not ok then return false, err end
+    end
+    return true
 end
 
 -- =====================================================================
@@ -10192,9 +10216,17 @@ local function renderState(rs)
         end
         if id=="scan" and state=="COMPLETED" then Hub:SetStepState("exp","primary","NEXT") end
     end
-    Hub:SetProgress(AP.computePlaytestProgress().pct,rs.phase.." / "..rs.state,rs.detail,({NO_SAMPLES="READY",COMPLETED="DONE",RUNNING="RUN",STOPPED="STOP",ERROR="ERR"})[rs.state] or rs.state,rs.state=="RUNNING")
+    Hub:SetProgress(AP.playtestProgress.pct,rs.phase.." / "..rs.state,rs.detail,({NO_SAMPLES="READY",COMPLETED="DONE",RUNNING="RUN",STOPPED="STOP",ERROR="ERR"})[rs.state] or rs.state,rs.state=="RUNNING")
 end
-onRunStateUi=renderState
+-- First-capture status also updates Progress; defer its rendering to the HUD worker.
+onRunStateUi=function(rs)
+    if rs.phase=="CAPTURE" then
+        AP.pendingCaptureUi=rs
+        return
+    end
+    AP.pendingCaptureUi=nil
+    renderState(rs)
+end
 onPlaytestProgressUi=function(pg)
     if AP.closed or not pg then return end
     local rs=AP.runState
@@ -10230,6 +10262,7 @@ function AP.cleanup()
     end
     table.clear(AP.connections)
     onLogUi = nil; onRunStateUi = nil; onPlaytestProgressUi = nil
+    AP.pendingPlaytestProgress=nil; AP.pendingCaptureUi=nil
     local ok = pcall(function() sg:Destroy() end)
     AP.uiCleanupReport.uiDestroyed = ok
     table.clear(uiLogLabels)
@@ -10392,10 +10425,27 @@ AP.runUiTask("hud_stats",function(valid)
         local counts=WORLD.lastReport and WORLD.lastReport.counts or {}
         local w=(tonumber(counts.npcs) or 0)+(tonumber(counts.prompts) or 0)+(tonumber(counts.touchPads) or 0)
         Hub:SetStats(SPY.stats.outCalls,SPY.stats.inEvents,#AP.getVerifiedStateChanges(),SRC.stats.decompiled+SRC.stats.fallbackConstants,DATA_MOD.stats.extracted,w,(GC_SCAN.lastReport and GC_SCAN.lastReport.gcLiveDataTablesCount) or 0)
-        if AP.playtestProgress.stage~="WAITING" or os.clock()-(AP.playtestProgress.updatedAt or 0)>1.5 then AP.notifyPlaytestAction("IDLE","",nil) end
         task.wait(1.5)
     end
 end)
+-- Display worker starts outside gameplay callbacks; no source/record changes.
+AP.runUiTask("hud_progress",function(valid)
+    local lastWarn=-math.huge
+    while valid() do
+        local ok,err=pcall(function()
+            local rs=AP.pendingCaptureUi
+            AP.pendingCaptureUi=nil
+            if rs and rs==AP.runState then renderState(rs) end
+            local _,displayErr=AP.refreshPlaytestProgress()
+            if displayErr then error(displayErr) end
+        end)
+        if not ok and os.clock()-lastWarn>=5 then
+            lastWarn=os.clock()
+            logMsg("WARN","[PROGRESS UI] "..tostring(err))
+        end
+        task.wait(0.15)
+    end
+end,true)
 -- =====================================================================
 -- 13G. INPUT DEBUG (PASSIVE ONLY; NO INPUT INJECTION OR GAMEPLAY CHANGES)
 -- Separate local JSONL, existing LOG console, bounded sampling.
