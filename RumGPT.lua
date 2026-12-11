@@ -1,5 +1,5 @@
 -- =====================================================================
--- RUM AUTO PRO x SCANxGPT V3.9.6 OBSIDIAN UX (V3.9.5 Core + Progress Scope Fix + Responsive HUD)
+-- RUM AUTO PRO x SCANxGPT V3.9.7 OBSIDIAN UX (Data Integrity Fix: Storage, Isolated Tests, Spill Queue, Validator)
 -- Unified master build combining:
 --   * GPT V3.4 Standard Base: UTF-8 multi-byte safeJsonText, persisted UiSettings,
 --     generation-tracked UiTasks lifecycle, clean teardown report, buffer cleanup
@@ -196,7 +196,7 @@ do
 end
 
 local AP = {
-    VERSION = "3.9.6-obsidian-ux",
+    VERSION = "3.9.7-data-integrity",
     SELF_TEST_TOTAL = 85,
     PLACE_ID = game.PlaceId,
     PLACE_VERSION = (function() local ok, v = pcall(function() return game.PlaceVersion end); return ok and tonumber(v) or 0 end)(),
@@ -592,9 +592,12 @@ function FS.writeVerified(filename, text, opts)
     local backend = opts.backend
     local fullPath = opts.fullPath or FS.pathFor(filename)
     text = opts.noRedact and tostring(text or "") or U.redact(tostring(text or ""))
-    local writeFn = (backend ~= nil) and backend.write or writefile
-    local appendFn = (backend ~= nil) and backend.append or appendfile
-    local readFn = (backend ~= nil) and backend.read or readfile
+    local writeFn, appendFn, readFn
+    if backend ~= nil then
+        writeFn, appendFn, readFn = backend.write, backend.append, backend.read
+    else
+        writeFn, appendFn, readFn = writefile, appendfile, readfile
+    end
     if type(writeFn) ~= "function" then
         return { file = fullPath, name = filename, role = opts.role or "data", status = "FAILED", verifyMethod = "write_error", error = "writefile_unavailable", bytes = #text }
     end
@@ -714,6 +717,7 @@ function FS.newSpill(filePath, opts)
         q = {}, qh = 1, queueMax = opts.queueMax or 16000, batch = opts.batch or 400,
         written = 0, writtenBytes = 0, dropped = 0, failures = 0,
         writeFn = opts.write or writefile, appendFn = opts.append or appendfile,
+        flushScheduled = false,
     }
     function sp.pending() return #sp.q - sp.qh + 1 end
     function sp.start()
@@ -760,18 +764,34 @@ function FS.newSpill(filePath, opts)
         sp.flushing = false
         return done
     end
+    local function recordDrop(reason)
+        sp.dropped = sp.dropped + 1
+        if type(opts.onDrop) == "function" then pcall(opts.onDrop, reason) end
+        return false
+    end
+    local function scheduleFlush()
+        if sp.flushScheduled then return end
+        if type(task) == "table" and type(task.defer) == "function" then
+            sp.flushScheduled = true
+            local ok = pcall(task.defer, function()
+                sp.flushScheduled = false
+                sp.flush(2)
+            end)
+            if not ok then sp.flushScheduled = false; sp.flush(2) end
+        else
+            sp.flush(2)
+        end
+    end
     function sp.push(rec)
         if not sp.enabled then return false end
         local line = U.jenc(rec)
-        if not line then return false end
-        if sp.pending() >= sp.queueMax then
-            if type(task) == "table" and type(task.defer) == "function" then task.defer(sp.flush, 6) else sp.flush(6) end
-        end
-        if sp.pending() >= sp.queueMax then sp.dropped = sp.dropped + 1; if type(opts.onDrop) == "function" then pcall(opts.onDrop, "queue_full") end; return false end
+        if not line then return recordDrop("encode_failed") end
+        -- A deferred writer cannot free space until the producer yields.
+        -- Drain synchronously at capacity, bounded to six batches; never hide a drop.
+        if sp.pending() >= sp.queueMax and not sp.flushing then sp.flush(6) end
+        if sp.pending() >= sp.queueMax then return recordDrop("queue_full") end
         sp.q[#sp.q + 1] = U.redact(line)
-        if sp.pending() >= sp.batch then
-            if type(task) == "table" and type(task.defer) == "function" then task.defer(sp.flush, 2) else sp.flush(2) end
-        end
+        if sp.pending() >= sp.batch then scheduleFlush() end
         return true
     end
     function sp.freezeAndRotate(nextLivePath)
@@ -871,22 +891,31 @@ AP.LossLedger = LOSS
 -- P0-5: Active Call Window (tach biet VERIFIED vs CORRELATION trong cua so 0.65s)
 AP.ActiveCallWindow = {}
 local nextCallWindowId = 0
-function AP.registerCallWindow(remotePath, nowClock)
-    nextCallWindowId = nextCallWindowId + 1
-    local cid = nextCallWindowId
-    AP.ActiveCallWindow[cid] = { id = cid, clock = nowClock, remote = remotePath, completed = false }
-    for k, w in pairs(AP.ActiveCallWindow) do
-        if (nowClock - w.clock) > 5.0 then AP.ActiveCallWindow[k] = nil end
+function AP.registerCallWindow(remotePath, nowClock, context)
+    local windows, cid
+    if context then
+        windows = context.windows
+        context.nextId = (context.nextId or 0) + 1
+        cid = context.nextId
+    else
+        windows = AP.ActiveCallWindow
+        nextCallWindowId = nextCallWindowId + 1
+        cid = nextCallWindowId
+    end
+    windows[cid] = { id = cid, clock = nowClock, remote = remotePath, completed = false }
+    for k, w in pairs(windows) do
+        if (nowClock - w.clock) > 5.0 then windows[k] = nil end
     end
     return cid
 end
-function AP.resolveCallEvidenceTier(cid, startClock, hadDiff, windowSec)
+function AP.resolveCallEvidenceTier(cid, startClock, hadDiff, windowSec, context)
     local wSec = windowSec or 0.65
-    local selfWin = AP.ActiveCallWindow[cid]
+    local windows = context and context.windows or AP.ActiveCallWindow
+    local selfWin = windows[cid]
     if selfWin then selfWin.completed = true end
     if not hadDiff then return "NONE", 0 end
     local overlapCount = 0
-    for k, w in pairs(AP.ActiveCallWindow) do
+    for k, w in pairs(windows) do
         if k ~= cid and math.abs(w.clock - startClock) <= wSec then
             overlapCount = overlapCount + 1
         end
@@ -5923,6 +5952,10 @@ function AP.validateJsonlContent(fileName, content, opts)
     end
 
     local corruptCnt = totalLines - validLines
+    local hookCountMatchesDisk
+    if opts.expectedOutCalls ~= nil then
+        hookCountMatchesDisk = (outCount == opts.expectedOutCalls)
+    end
     local seqGaps = (minOutSeq and maxOutSeq and uniqOutSeq > 0) and math.max(0, (maxOutSeq - minOutSeq + 1) - uniqOutSeq) or 0
     return {
         schema = "RUM_JSONL_LINE_AUDIT_V2",
@@ -5940,7 +5973,7 @@ function AP.validateJsonlContent(fileName, content, opts)
             orderViolations = outOrderViolations,
             sequenceGaps = seqGaps,
             expectedHookOutCalls = opts.expectedOutCalls,
-            hookCountMatchesDisk = (opts.expectedOutCalls == nil) and nil or (outCount == opts.expectedOutCalls),
+            hookCountMatchesDisk = hookCountMatchesDisk,
         },
         readableLineRange = firstValidLine and { first = firstValidLine, last = lastValidLine } or nil,
         readableSeqRange = minSeq and { min = minSeq, max = maxSeq } or nil,
@@ -5954,9 +5987,12 @@ end
 function AP.validateExport(opts)
     opts = opts or {}
     local backend = opts.backend
-    local readFn = (backend and backend.read) or readfile
-    local isfFn = (backend and backend.exists) or isfile
-    local listFn = (backend and backend.listfiles) or listfiles
+    local readFn, isfFn, listFn
+    if backend ~= nil then
+        readFn, isfFn, listFn = backend.read, backend.exists, backend.listfiles
+    else
+        readFn, isfFn, listFn = readfile, isfile, listfiles
+    end
     local manifestPath = opts.manifestPath or FS.pathFor("10_BUNDLE_MANIFEST.json")
     local report = {
         schema = "RUM_EXPORT_VALIDATION_V3", validatedAtUtc = U.utc(), manifestPath = manifestPath,
@@ -9253,13 +9289,13 @@ function AP.runSelfTests()
             return (r1.status == "WRITTEN_UNVERIFIED" and r1.verifyMethod == "no_reader" and r2.status == "VERIFIED" and r2.verifyMethod == "readback_hash"), r1.status .. "|" .. r2.status
         end },
         { "23. P0-5 ActiveCallWindow separates VERIFIED vs CORRELATION", function()
-            local t0 = os.clock()
-            local c1 = AP.registerCallWindow("RS.Solo", t0)
-            local tier1 = AP.resolveCallEvidenceTier(c1, t0, true, 0.65)
-            local c2 = AP.registerCallWindow("RS.OverlapA", t0 + 10)
-            local c3 = AP.registerCallWindow("RS.OverlapB", t0 + 10.1)
-            local tier2, ov = AP.resolveCallEvidenceTier(c2, t0 + 10, true, 0.65)
-            AP.ActiveCallWindow[c1] = nil; AP.ActiveCallWindow[c2] = nil; AP.ActiveCallWindow[c3] = nil
+            local t0 = 100
+            local context = { windows = {}, nextId = 0 }
+            local c1 = AP.registerCallWindow("RS.Solo", t0, context)
+            local tier1 = AP.resolveCallEvidenceTier(c1, t0, true, 0.65, context)
+            local c2 = AP.registerCallWindow("RS.OverlapA", t0 + 10, context)
+            AP.registerCallWindow("RS.OverlapB", t0 + 10.1, context)
+            local tier2, ov = AP.resolveCallEvidenceTier(c2, t0 + 10, true, 0.65, context)
             return (tier1 == "VERIFIED" and tier2 == "CORRELATION" and ov >= 1), tier1 .. "|" .. tier2
         end },
         { "24. P0-2 Source Coverage report computes pct accurately", function()
@@ -9283,9 +9319,9 @@ function AP.runSelfTests()
             }
             local rf = FS.writeJson("a.json", { ok = true }, { backend = bk, fullPath = "a.json", noTrack = true })
             FS.writeJson("10_BUNDLE_MANIFEST.json", { exportDir = "dir", files = { rf } }, { backend = bk, fullPath = "10_BUNDLE_MANIFEST.json", noTrack = true })
-            local vPass = AP.validateExport({ backend = bk, manifestPath = "10_BUNDLE_MANIFEST.json" })
+            local vPass = AP.validateExport({ backend = bk, manifestPath = "10_BUNDLE_MANIFEST.json", skipTraceAudit = true })
             mem["a.json"] = '{"ok":false}'
-            local vFail = AP.validateExport({ backend = bk, manifestPath = "10_BUNDLE_MANIFEST.json" })
+            local vFail = AP.validateExport({ backend = bk, manifestPath = "10_BUNDLE_MANIFEST.json", skipTraceAudit = true })
             return (vPass.verdict == "PASS" and vFail.verdict == "FAIL" and #vFail.hashMismatches == 1), vPass.verdict .. "|" .. vFail.verdict
         end },
         { "27. GameplayAnalyzer classifies Main Core vs Side Support accurately", function()
@@ -9864,7 +9900,7 @@ function AP.runSelfTests()
 end
 
 -- =====================================================================
--- 13. OBSIDIAN HUB / RESPONSIVE HUD / OPTIONAL ANTI-AFK
+-- 13. OBSIDIAN HUB / ORIGINAL V4.2 UI GEOMETRY / OPTIONAL ANTI-AFK
 -- =====================================================================
 do
 local PAL = {
@@ -9895,15 +9931,12 @@ local function mk(cls,parent,props)
     return o
 end
 local function rounded(o,r) mk("UICorner",o,{CornerRadius=UDim.new(0,r or 8)}) end
+local function pillRound(o) mk("UICorner",o,{CornerRadius=UDim.new(1,0)}) end
 local function border(o,col) return mk("UIStroke",o,{Color=col or PAL.stroke,Thickness=1}) end
-local function label(parent,text,x,y,w,h,size,color,bold)
-    return mk("TextLabel",parent,{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundTransparency=1,Font=bold and Enum.Font.GothamBold or Enum.Font.Gotham,TextSize=size,TextColor3=color or PAL.text,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd})
+local function label(parent,text,pos,size,fontSize,color,bold)
+    return mk("TextLabel",parent,{Text=text,Position=pos,Size=size,BackgroundTransparency=1,Font=bold and Enum.Font.GothamBold or Enum.Font.Gotham,TextSize=fontSize,TextColor3=color or PAL.text,TextXAlignment=Enum.TextXAlignment.Left})
 end
-local function button(parent,text,x,y,w,h)
-    local o=mk("TextButton",parent,{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=PAL.bgSurface,TextColor3=PAL.textSub,Font=Enum.Font.GothamBold,TextSize=11,BorderSizePixel=0,AutoButtonColor=true})
-    rounded(o,6); border(o); return o
-end
-local W,FULL,COMPACT=548,376,288
+local W,FULL,COMPACT=548,366,258
 local logExpanded=AP.loadUiSettings().logExpanded
 local sg=Instance.new("ScreenGui")
 sg.Name="RUM_AutoPro_V3_UI"; sg.ResetOnSpawn=false; sg.DisplayOrder=1002; sg.ZIndexBehavior=Enum.ZIndexBehavior.Sibling; sg.IgnoreGuiInset=false
@@ -9919,51 +9952,70 @@ AP.uiRoot=sg
 local main=mk("Frame",sg,{Name="ObsidianHub",AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromOffset(W,logExpanded and FULL or COMPACT),BackgroundColor3=PAL.bgBase,BorderSizePixel=0,ClipsDescendants=true,Active=true})
 rounded(main,12); border(main)
 local mainScale=mk("UIScale",main,{Scale=1})
-local hdr=mk("Frame",main,{Size=UDim2.fromOffset(W,40),BackgroundColor3=PAL.bgSidebar,BorderSizePixel=0,Active=true})
-local dragHandle=mk("Frame",hdr,{Size=UDim2.fromOffset(320,40),BackgroundTransparency=1,Active=true})
-label(dragHandle,"RUM AUTO PRO / OBSIDIAN",12,4,300,17,13,PAL.text,true)
-label(dragHandle,"V3.9.6 UI | Core V3.9.5 | "..tostring(AP.UI_CONTAINER_KIND),12,21,300,13,10,PAL.muted,false)
-local idleBtn=button(hdr,"AFK: OFF",324,6,76,28)
-local logToggleBtn=button(hdr,logExpanded and "LOG: ON" or "LOG: OFF",406,6,66,28)
-local minBtn=button(hdr,"-",478,6,28,28)
-local closeBtn=button(hdr,"X",512,6,28,28); closeBtn.BackgroundColor3=PAL.red
-local sidebar=mk("Frame",main,{Position=UDim2.fromOffset(0,40),Size=UDim2.new(0,116,1,-40),BackgroundColor3=PAL.bgSidebar,BorderSizePixel=0})
-local content=mk("Frame",main,{Position=UDim2.fromOffset(124,48),Size=UDim2.new(1,-132,1,-56),BackgroundTransparency=1})
-local hero=mk("Frame",content,{Size=UDim2.fromOffset(416,62),BackgroundColor3=PAL.bgSurface,BorderSizePixel=0})
-rounded(hero);border(hero)
-local heroTitle=label(hero,"Ready",10,5,270,17,12,PAL.text,true)
-local heroDesc=label(hero,"Record gameplay samples",10,24,392,14,10,PAL.textSub,false)
-local badgeLbl=label(hero,"READY",286,5,76,17,10,PAL.greenSoft,true)
-local pctLbl=label(hero,"0%",362,5,44,17,12,PAL.text,true);pctLbl.TextXAlignment=Enum.TextXAlignment.Right
-local track=mk("Frame",hero,{Position=UDim2.fromOffset(10,48),Size=UDim2.fromOffset(396,6),BackgroundColor3=PAL.bgSidebar,BorderSizePixel=0,ClipsDescendants=true});rounded(track,3)
-local progFill=mk("Frame",track,{Size=UDim2.new(0,0,1,0),BackgroundColor3=PAL.accentGreen,BorderSizePixel=0});rounded(progFill,3)
-local pill=button(sg,"",56,12,96,28);pill.Name="MiniHud";pill.Visible=false;pill.BackgroundColor3=PAL.bgBase;pill.ClipsDescendants=true
-local pillScale=mk("UIScale",pill,{Scale=1})
-local dot=mk("Frame",pill,{Position=UDim2.fromOffset(8,10),Size=UDim2.fromOffset(6,6),BackgroundColor3=PAL.greenSoft,BorderSizePixel=0});rounded(dot,3)
-local miniLabel=label(pill,"V3.9.6 0%",19,0,74,26,10,PAL.text,true)
-local miniTrack=mk("Frame",pill,{Position=UDim2.new(0,0,1,-2),Size=UDim2.new(1,0,0,2),BackgroundColor3=PAL.bgSurfaceHov,BorderSizePixel=0})
-local miniFill=mk("Frame",miniTrack,{Size=UDim2.new(0,0,1,0),BackgroundColor3=PAL.accentGreen,BorderSizePixel=0})
-local defs={{"rec","Playtest","REC Playtest","Record actions"},{"scan","Deep Scan","SCAN All","Source / Data / World"},{"fuzz","Fuzz + Rate","FUZZ & Rate","Optional checks"},{"exp","Export","EXPORT Pack","JSON / ZIP / Validation"}}
+-- Original Section 13 layout and palette; only binding and lifecycle fixes.
+local hdr=mk("Frame",main,{Size=UDim2.new(1,0,0,38),BackgroundColor3=PAL.bgSidebar,BorderSizePixel=0,Active=true})
+mk("Frame",hdr,{Position=UDim2.new(0,0,1,-1),Size=UDim2.new(1,0,0,1),BackgroundColor3=PAL.stroke,BorderSizePixel=0})
+local dragHandle=mk("Frame",hdr,{Size=UDim2.new(1,-212,1,0),BackgroundTransparency=1,Active=true})
+label(dragHandle,"RUM AUTO PRO • OBSIDIAN HUB",UDim2.fromOffset(12,4),UDim2.fromOffset(308,16),12,PAL.text,true)
+label(dragHandle,("V3.9.7 Core + Obsidian UI | %s"):format(tostring(AP.UI_CONTAINER_KIND)),UDim2.fromOffset(12,20),UDim2.fromOffset(308,13),9,PAL.muted,false)
+local function headButton(text,x,w,h,col,fg,sz,auto)
+    local o=mk("TextButton",hdr,{Text=text,Position=UDim2.new(1,x,0,6),Size=UDim2.fromOffset(w,h),BackgroundColor3=col,TextColor3=fg,Font=Enum.Font.GothamBold,TextSize=sz,BorderSizePixel=0,AutoButtonColor=auto})
+    rounded(o,6);return o
+end
+local idleBtn=headButton("AFK: OFF",-206,68,26,PAL.bgSurface,PAL.muted,10,false)
+local idleStroke=border(idleBtn)
+local logToggleBtn=headButton(logExpanded and "LOG: ON" or "LOG: OFF",-132,58,26,logExpanded and PAL.accentBlue or PAL.bgSurface,logExpanded and PAL.blueIce or PAL.muted,10,false)
+local logToggleStroke=border(logToggleBtn,logExpanded and PAL.blueStroke or PAL.stroke)
+local minBtn=headButton("–",-68,28,26,PAL.bgSurface,PAL.text,14,true);border(minBtn)
+local closeBtn=headButton("X",-34,28,26,PAL.red,PAL.text,11,true)
+local sidebar=mk("Frame",main,{Position=UDim2.fromOffset(0,38),Size=UDim2.new(0,116,1,-38),BackgroundColor3=PAL.bgSidebar,BorderSizePixel=0})
+mk("Frame",sidebar,{Position=UDim2.new(1,-1,0,0),Size=UDim2.new(0,1,1,0),BackgroundColor3=PAL.stroke,BorderSizePixel=0})
+local defs={{"rec","Playtest","1. REC Playtest","Ghi thao tac & Remote","NEXT"},{"scan","Deep Scan","2. SCAN All","Source, Data, GC, World","WAIT"},{"fuzz","Fuzz+Rate","3. FUZZ & Rate","Kiem thu & Precondition","OPT"},{"exp","Export AI","4. EXPORT Pack","Xuat bo 27+ tep + ZIP","PACK"}}
 local cards={}
 for i,d in ipairs(defs) do
-    local y=10+(i-1)*30
-    local num=label(sidebar,tostring(i),8,y,20,22,11,PAL.muted,true);num.BackgroundTransparency=0;num.BackgroundColor3=PAL.bgSurface;num.TextXAlignment=Enum.TextXAlignment.Center;rounded(num,10)
-    local sl=label(sidebar,d[2],34,y,78,22,10,PAL.muted,true)
-    local x=((i-1)%2)*210;local cy=68+math.floor((i-1)/2)*55
-    local card=button(content,"",x,cy,206,49)
-    local title=label(card,tostring(i)..". "..d[3],9,5,145,17,11,PAL.text,true)
-    local sub=label(card,d[4],9,25,188,15,10,PAL.textSub,false)
-    local tag=label(card,"IDLE",155,5,44,17,9,PAL.muted,true);tag.TextXAlignment=Enum.TextXAlignment.Center
-    cards[d[1]]={card=card,title=title,sub=sub,tag=tag,num=num,side=sl,stroke=card:FindFirstChildOfClass("UIStroke")}
+    local row=mk("Frame",sidebar,{Position=UDim2.fromOffset(8,10+(i-1)*30),Size=UDim2.new(1,-16,0,24),BackgroundTransparency=1})
+    local num=mk("TextLabel",row,{Position=UDim2.fromOffset(0,2),Size=UDim2.fromOffset(20,20),BackgroundColor3=PAL.bgSurface,Text=tostring(i),Font=Enum.Font.GothamBold,TextSize=10,TextColor3=PAL.muted,BorderSizePixel=0});pillRound(num)
+    local sl=label(row,d[2],UDim2.fromOffset(26,0),UDim2.new(1,-26,1,0),10,PAL.dim,true)
+    cards[d[1]]={num=num,side=sl}
 end
-local stats=mk("Frame",sidebar,{Position=UDim2.fromOffset(8,134),Size=UDim2.fromOffset(100,104),BackgroundColor3=PAL.bgSurface,BorderSizePixel=0});rounded(stats);border(stats)
-local statsLabel=label(stats,"OUT: 0\nIN: 0\nVER: 0\nSRC: 0\nDATA: 0\nRAM: --",6,5,88,94,10,PAL.textSub,false);statsLabel.TextYAlignment=Enum.TextYAlignment.Top;statsLabel.TextTruncate=Enum.TextTruncate.None
-local sweepBtn=button(content,"MAP SWEEP",0,180,79,28)
-local probeBtn=button(content,"UI PROBE",83,180,79,28)
-local modeBtn=button(content,"LOG: ALL",166,180,79,28)
-local fireBtn=button(content,"FIRE NEAR",249,180,79,28)
-local testBtn=button(content,"TEST "..tostring(AP.SELF_TEST_TOTAL),332,180,84,28)
-local logFrame=mk("ScrollingFrame",content,{Visible=logExpanded,Position=UDim2.fromOffset(0,214),Size=UDim2.new(1,0,1,-214),BackgroundColor3=PAL.bgSidebar,BorderSizePixel=0,ScrollBarThickness=4,ScrollingDirection=Enum.ScrollingDirection.Y,AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.fromOffset(0,0)});rounded(logFrame);border(logFrame)
+local stats=mk("Frame",sidebar,{Position=UDim2.fromOffset(8,136),Size=UDim2.new(1,-16,0,logExpanded and 108 or 76),BackgroundColor3=PAL.bgSurface,BorderSizePixel=0});rounded(stats);border(stats)
+local statsLabel=mk("TextLabel",stats,{Position=UDim2.fromOffset(7,6),Size=UDim2.new(1,-14,1,-12),BackgroundTransparency=1,Font=Enum.Font.Code,TextSize=10,TextColor3=PAL.textSub,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,TextWrapped=true,Text="OUT: 0 | IN: 0\nVER: 0\nSRC: 0 | DAT: 0\nWLD: 0 | GC: 0\nRAM: 0.0 MB"})
+local content=mk("Frame",main,{Position=UDim2.fromOffset(124,44),Size=UDim2.new(1,-132,1,-52),BackgroundTransparency=1})
+local hero=mk("Frame",content,{Position=UDim2.fromOffset(0,0),Size=UDim2.new(1,0,0,58),BackgroundColor3=PAL.bgSurface,BorderSizePixel=0});rounded(hero);border(hero)
+local heroTitle=label(hero,"[NO_SAMPLES] Ready Obsidian Hub",UDim2.fromOffset(10,6),UDim2.new(1,-136,0,16),11,PAL.text,true);heroTitle.TextTruncate=Enum.TextTruncate.AtEnd
+local heroDesc=label(hero,"Bam 1. REC & choi vai thao tac de bat dau thu mau.",UDim2.fromOffset(10,23),UDim2.new(1,-136,0,14),10,PAL.textSub,false);heroDesc.TextTruncate=Enum.TextTruncate.AtEnd
+local badgeLbl=mk("TextLabel",hero,{Position=UDim2.new(1,-118,0,7),Size=UDim2.fromOffset(66,18),BackgroundColor3=PAL.bgSurfaceHov,TextColor3=PAL.greenSoft,Font=Enum.Font.GothamBold,TextSize=9,Text="READY",BorderSizePixel=0});pillRound(badgeLbl)
+local pctLbl=label(hero,"0%",UDim2.new(1,-48,0,6),UDim2.fromOffset(40,20),13,PAL.text,true);pctLbl.TextXAlignment=Enum.TextXAlignment.Right
+local track=mk("Frame",hero,{Position=UDim2.new(0,10,1,-12),Size=UDim2.new(1,-20,0,5),BackgroundColor3=PAL.bgSidebar,BorderSizePixel=0,ClipsDescendants=true});pillRound(track)
+local progFill=mk("Frame",track,{Size=UDim2.new(0,0,1,0),BackgroundColor3=PAL.accentGreen,BorderSizePixel=0});pillRound(progFill)
+-- Exact Mini-HUD geometry from the supplied 137-line Obsidian module.
+local pill=mk("TextButton",sg,{Name="MiniHud",Text="",Position=UDim2.fromOffset(56,12),Size=UDim2.fromOffset(96,28),BackgroundColor3=PAL.bgBase,BorderSizePixel=0,AutoButtonColor=false,Visible=false,ClipsDescendants=true});pillRound(pill);border(pill)
+local pillScale=mk("UIScale",pill,{Scale=1})
+local dot=mk("Frame",pill,{Position=UDim2.fromOffset(9,11),Size=UDim2.fromOffset(6,6),BackgroundColor3=PAL.greenSoft,BorderSizePixel=0});pillRound(dot)
+local miniLabel=label(pill,"V4.2 • 0%",UDim2.fromOffset(20,0),UDim2.new(1,-24,1,-2),10,PAL.text,true);miniLabel.TextTruncate=Enum.TextTruncate.AtEnd
+local miniTrack=mk("Frame",pill,{Position=UDim2.new(0,0,1,-2),Size=UDim2.new(1,0,0,2),BackgroundColor3=PAL.bgSurfaceHov,BorderSizePixel=0})
+local miniFill=mk("Frame",miniTrack,{Size=UDim2.new(0,0,1,0),BackgroundColor3=PAL.accentGreen,BorderSizePixel=0})
+local cardsGrid=mk("Frame",content,{Position=UDim2.fromOffset(0,64),Size=UDim2.new(1,0,0,106),BackgroundTransparency=1})
+for i,d in ipairs(defs) do
+    local col=(i-1)%2;local row=math.floor((i-1)/2)
+    local card=mk("TextButton",cardsGrid,{Text="",Position=UDim2.new(col*.5,col==1 and 4 or 0,0,row*55),Size=UDim2.new(.5,-4,0,49),BackgroundColor3=PAL.bgSurface,BorderSizePixel=0,AutoButtonColor=false});rounded(card,8)
+    local st=border(card)
+    local title=label(card,d[3],UDim2.fromOffset(10,7),UDim2.new(1,-64,0,16),11,PAL.text,true)
+    local sub=label(card,d[4],UDim2.fromOffset(10,24),UDim2.new(1,-18,0,14),9,PAL.textSub,false);sub.TextTruncate=Enum.TextTruncate.AtEnd
+    local tag=mk("TextLabel",card,{Position=UDim2.new(1,-52,0,7),Size=UDim2.fromOffset(44,16),BackgroundColor3=PAL.bgSurfaceHov,TextColor3=PAL.muted,Font=Enum.Font.GothamBold,TextSize=9,Text=d[5],BorderSizePixel=0});pillRound(tag)
+    local c=cards[d[1]];c.card=card;c.stroke=st;c.title=title;c.sub=sub;c.tag=tag
+end
+local toolsBar=mk("Frame",content,{Position=UDim2.fromOffset(0,176),Size=UDim2.new(1,0,0,28),BackgroundTransparency=1})
+mk("UIListLayout",toolsBar,{FillDirection=Enum.FillDirection.Horizontal,SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,5)})
+local function mkToolBtn(txt,w,order)
+    local b=mk("TextButton",toolsBar,{LayoutOrder=order,Text=txt,Size=UDim2.fromOffset(w,28),BackgroundColor3=PAL.bgSurface,TextColor3=PAL.textSub,Font=Enum.Font.GothamBold,TextSize=9,BorderSizePixel=0});rounded(b,6);border(b);return b
+end
+local sweepBtn=mkToolBtn("MAP SWEEP",78,1)
+local probeBtn=mkToolBtn("UI PROBE",76,2)
+local modeBtn=mkToolBtn("LOG: ALL",78,3)
+local fireBtn=mkToolBtn("FIRE NEAR",78,4)
+local testBtn=mkToolBtn("TEST "..tostring(AP.SELF_TEST_TOTAL),84,5)
+local logFrame=mk("ScrollingFrame",content,{Visible=logExpanded,Position=UDim2.fromOffset(0,210),Size=logExpanded and UDim2.new(1,0,1,-210) or UDim2.new(1,0,0,0),BackgroundColor3=PAL.bgSidebar,BorderSizePixel=0,ScrollBarThickness=4,ScrollingDirection=Enum.ScrollingDirection.Y,AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.fromOffset(0,0)});rounded(logFrame,8);border(logFrame)
 mk("UIPadding",logFrame,{PaddingTop=UDim.new(0,5),PaddingBottom=UDim.new(0,5),PaddingLeft=UDim.new(0,7),PaddingRight=UDim.new(0,7)})
 mk("UIListLayout",logFrame,{SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,2)})
 local function clampFrame(frame)
@@ -10011,28 +10063,47 @@ end
 local Hub={}
 function Hub:SetStepState(id,state,tag)
     local c=cards[id];if not c then return end
-    local bg,fg,edge=PAL.bgSurface,PAL.muted,PAL.stroke
-    if state=="primary" then bg,fg,edge=PAL.accentGreen,PAL.greenMint,PAL.greenSoft
-    elseif state=="running" then bg,fg,edge=PAL.accentBlue,PAL.blueIce,PAL.blueStroke
-    elseif state=="done" then bg,fg=PAL.bgDone,PAL.greenSoft
-    elseif state=="error" then fg,edge=PAL.red,PAL.red end
-    c.card.BackgroundColor3=bg;c.stroke.Color=edge;c.tag.TextColor3=fg;c.sub.TextColor3=state=="primary" and PAL.greenMint or PAL.textSub;c.num.BackgroundColor3=bg;c.num.TextColor3=fg;c.side.TextColor3=fg
-    c.tag.Text=tag or state:upper()
+    if tag then c.tag.Text=tag end
+    c.title.TextColor3=PAL.text
+    if state=="primary" then
+        c.card.BackgroundColor3=PAL.accentGreen;c.stroke.Color=PAL.greenSoft;c.sub.TextColor3=PAL.greenMint
+        c.tag.BackgroundColor3=PAL.bgSidebar;c.tag.TextColor3=PAL.text
+        c.num.BackgroundColor3=PAL.accentGreen;c.num.TextColor3=PAL.text;c.side.TextColor3=PAL.text
+    elseif state=="running" then
+        c.card.BackgroundColor3=PAL.accentBlue;c.stroke.Color=PAL.blueStroke;c.sub.TextColor3=PAL.blueIce
+        c.tag.BackgroundColor3=PAL.blueStroke;c.tag.TextColor3=PAL.text
+        c.num.BackgroundColor3=PAL.accentBlue;c.num.TextColor3=PAL.blueIce;c.side.TextColor3=PAL.blueSoft
+    elseif state=="done" then
+        c.card.BackgroundColor3=PAL.bgDone;c.stroke.Color=PAL.stroke;c.sub.TextColor3=PAL.textSub
+        c.tag.BackgroundColor3=PAL.bgSurfaceHov;c.tag.TextColor3=PAL.greenSoft
+        c.num.BackgroundColor3=PAL.bgSurfaceHov;c.num.TextColor3=PAL.greenSoft;c.side.TextColor3=PAL.muted
+    else
+        c.card.BackgroundColor3=PAL.bgSurface;c.stroke.Color=PAL.stroke;c.sub.TextColor3=PAL.textSub
+        c.tag.BackgroundColor3=PAL.bgSurfaceHov;c.tag.TextColor3=PAL.muted
+        c.num.BackgroundColor3=PAL.bgSurface;c.num.TextColor3=PAL.muted;c.side.TextColor3=PAL.dim
+    end
 end
 function Hub:SetProgress(pct,title,desc,badge,waiting)
     pct=math.clamp(math.floor(tonumber(pct) or 0),0,100)
     pctLbl.Text=tostring(pct).."%";progFill.Size=UDim2.new(pct/100,0,1,0);miniFill.Size=progFill.Size
-    local col=waiting and PAL.blueStroke or PAL.accentGreen
-    progFill.BackgroundColor3=col;miniFill.BackgroundColor3=col;dot.BackgroundColor3=waiting and PAL.blueSoft or PAL.greenSoft
     if title then heroTitle.Text=title end;if desc then heroDesc.Text=desc end;if badge then badgeLbl.Text=badge end
-    badgeLbl.TextColor3=waiting and PAL.blueSoft or PAL.greenSoft
-    local phase=AP.runState.phase;local busy=AP.runState.state=="RUNNING" and phase~="PLAYTEST"
-    miniLabel.Text=(busy and phase or (REC.active and "REC" or "V3.9.6")).." "..pct.."%"
+    if waiting then
+        progFill.BackgroundColor3=PAL.blueStroke;miniFill.BackgroundColor3=PAL.blueStroke
+        badgeLbl.BackgroundColor3=PAL.accentBlue;badgeLbl.TextColor3=PAL.blueIce;dot.BackgroundColor3=PAL.blueSoft
+        miniLabel.Text=string.format("REC • %d%% WAIT",pct)
+    else
+        progFill.BackgroundColor3=PAL.accentGreen;miniFill.BackgroundColor3=PAL.accentGreen
+        badgeLbl.BackgroundColor3=PAL.bgSurfaceHov;badgeLbl.TextColor3=PAL.greenSoft;dot.BackgroundColor3=PAL.greenSoft
+        miniLabel.Text=string.format("V4.2 • %d%%",pct)
+    end
+    -- Keep the original appearance, but do not label non-recording jobs REC.
+    local phase=AP.runState.phase
+    if AP.runState.state=="RUNNING" and phase~="PLAYTEST" then miniLabel.Text=string.format("%s • %d%%",phase,pct) end
 end
 function Hub:SetStats(outN,inN,verN,srcN,datN,wldN,gcN)
     local ok,kb=pcall(collectgarbage,"count")
     local ram=ok and type(kb)=="number" and string.format("%.1f",kb/1024) or "--"
-    statsLabel.Text=("OUT:%d IN:%d\nVER:%d\nSRC:%d DAT:%d\nWLD:%d GC:%d\nRAM:%s MB"):format(outN,inN,verN,srcN,datN,wldN,gcN,ram)
+    statsLabel.Text=("OUT:%d | IN:%d\nVER:%d | AFK:%d\nSRC:%d | DAT:%d\nWLD:%d | GC:%d\nRAM:%s MB"):format(outN,inN,verN,(AP.AntiAFK and AP.AntiAFK.accepted) or 0,srcN,datN,wldN,gcN,ram)
 end
 Hub:SetStepState("rec","primary","NEXT")
 Hub:SetStepState("scan","idle","WAIT")
@@ -10057,7 +10128,7 @@ local function pulseIdle(generation)
     else
         AntiAFK.lastError=tostring(err)
         idleBtn.Text="AFK: ERR"
-        idleBtn.BackgroundColor3=PAL.bgSurface
+        idleBtn.BackgroundColor3=PAL.bgSurface;idleBtn.TextColor3=PAL.muted;idleStroke.Color=PAL.stroke
         logMsg("WARN","Anti-AFK input unavailable: "..tostring(err))
     end
 end
@@ -10066,7 +10137,7 @@ function AntiAFK.stop()
     if AntiAFK.conn then pcall(function() AntiAFK.conn:Disconnect() end);AntiAFK.conn=nil end
     if AntiAFK.thread and type(task.cancel)=="function" then pcall(task.cancel,AntiAFK.thread) end
     AntiAFK.thread=nil
-    if not AP.closed then idleBtn.Text="AFK: OFF";idleBtn.BackgroundColor3=PAL.bgSurface end
+    if not AP.closed then idleBtn.Text="AFK: OFF";idleBtn.BackgroundColor3=PAL.bgSurface;idleBtn.TextColor3=PAL.muted;idleStroke.Color=PAL.stroke end
 end
 function AntiAFK.start()
     if AP.closed or AntiAFK.enabled then return end
@@ -10074,7 +10145,7 @@ function AntiAFK.start()
     local generation=AntiAFK.generation
     local ok,c=pcall(function() return LocalPlayer.Idled:Connect(function() pulseIdle(generation) end) end)
     if ok then AntiAFK.conn=c end
-    idleBtn.Text="AFK: ON";idleBtn.BackgroundColor3=PAL.accentGreen
+    idleBtn.Text="AFK: ON";idleBtn.BackgroundColor3=PAL.accentGreen;idleBtn.TextColor3=PAL.text;idleStroke.Color=PAL.greenSoft
     AntiAFK.thread=task.spawn(function()
         while AntiAFK.enabled and not AP.closed and generation==AntiAFK.generation do
             task.wait(720)
@@ -10136,7 +10207,13 @@ onPlaytestProgressUi=function(pg)
 end
 addConn(logToggleBtn.Activated,function()
     logExpanded=not logExpanded;logFrame.Visible=logExpanded;main.Size=UDim2.fromOffset(W,logExpanded and FULL or COMPACT)
-    logToggleBtn.Text=logExpanded and "LOG: ON" or "LOG: OFF";AP.UiSettings.logExpanded=logExpanded;AP.saveUiSettings();updateResponsiveScale()
+    logToggleBtn.Text=logExpanded and "LOG: ON" or "LOG: OFF"
+    logToggleBtn.BackgroundColor3=logExpanded and PAL.accentBlue or PAL.bgSurface
+    logToggleBtn.TextColor3=logExpanded and PAL.blueIce or PAL.muted
+    logToggleStroke.Color=logExpanded and PAL.blueStroke or PAL.stroke
+    stats.Size=UDim2.new(1,-16,0,logExpanded and 108 or 76)
+    logFrame.Size=logExpanded and UDim2.new(1,0,1,-210) or UDim2.new(1,0,0,0)
+    AP.UiSettings.logExpanded=logExpanded;AP.saveUiSettings();updateResponsiveScale()
 end)
 addConn(minBtn.Activated,function() main.Visible=false;pill.Visible=true end)
 function AP.cleanup()
@@ -10333,9 +10410,9 @@ else
         local pN = (okZ and zc == 1 and 1 or 0) + (okH and 1 or 0) + (okS and 1 or 0)
         AP.lastSelfTestReport = { status = (pN == 3) and "SMOKE_PASS_3_OF_3" or "SMOKE_FAIL", executedAtUtc = U.utc(), total = AP.SELF_TEST_TOTAL, executed = 3, pass = pN, fail = 3 - pN, scope = "BOOT_SMOKE_ONLY", results = {} }
     end)
-    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V3.9.6 Obsidian.")
+    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V3.9.7 Obsidian.")
 end
-logMsg("INFO", ("RUM AutoPro x SCANxGPT V3.9.6 Obsidian ready! UI=%s | Exec=%s | Dir=%s"):format(
+logMsg("INFO", ("RUM AutoPro x SCANxGPT V3.9.7 Obsidian ready! UI=%s | Exec=%s | Dir=%s"):format(
     tostring(AP.UI_CONTAINER_KIND), tostring(AP.executorCaps and AP.executorCaps.executor or "?"), tostring(FS.ensureDir())))
 
 end
