@@ -196,8 +196,8 @@ do
 end
 
 local AP = {
-    VERSION = "3.9.3-capture-fix",
-    SELF_TEST_TOTAL = 82,
+    VERSION = "3.9.5-progress-ux",
+    SELF_TEST_TOTAL = 85,
     PLACE_ID = game.PlaceId,
     PLACE_VERSION = (function() local ok, v = pcall(function() return game.PlaceVersion end); return ok and tonumber(v) or 0 end)(),
     SESSION_ID = ("AP33_%d_%04d"):format(os.time(), math.random(0, 9999)),
@@ -221,7 +221,7 @@ local AP = {
     uiRoot = nil,
     executorCaps = nil,
     encodingAudit = {},
-    lastSelfTestReport = { status = "NOT_RUN", total = 82, executed = 0, pass = 0, fail = 0, executedAtUtc = nil, results = {} },
+    lastSelfTestReport = { status = "NOT_RUN", total = 85, executed = 0, pass = 0, fail = 0, executedAtUtc = nil, results = {} },
     closed = false,
     busy = false,
     connections = {},
@@ -1392,6 +1392,66 @@ function AP.setRunState(state, phase, detail)
     }
     if onRunStateUi then pcall(onRunStateUi, AP.runState) end
     return AP.runState
+end
+
+-- V3.9.5: Real-Time Playtest Progress & Action Lock-In Indicator (0% -> 100%)
+AP.playtestProgress = { pct = 0, phase = "IDLE", waitingAction = nil, lastResult = nil, updatedAt = 0 }
+local onPlaytestProgressUi = nil
+
+function AP.computePlaytestProgress(opts)
+    opts = opts or {}
+    local outCalls = tonumber(opts.outCalls) or (SPY and SPY.stats and SPY.stats.outCalls) or 0
+    local distinctActions = tonumber(opts.distinctActions)
+    if not distinctActions then
+        local seenAct = {}
+        for rp, r in pairs((SPY and SPY.byRemote) or {}) do
+            if (r.callsOut or 0) > 0 then
+                local hasSub = false
+                for sc in pairs(r.subCommands or {}) do seenAct[rp .. ":" .. sc] = true; hasSub = true end
+                if not hasSub then seenAct[rp] = true end
+            end
+        end
+        distinctActions = U.count(seenAct)
+    end
+    local verifiedDiffs = tonumber(opts.verifiedDiffs) or #AP.getVerifiedStateChanges()
+    local uiOrInvEvs = tonumber(opts.uiOrInvEvents) or (#((REC and REC.events) or {}) + #((TRACK and TRACK.invEvents) or {}))
+
+    local pct = 0
+    if outCalls >= 1 then pct = pct + 10 end
+    if outCalls >= 3 then pct = pct + 10 end
+    if distinctActions >= 2 then pct = pct + 10 end
+    if distinctActions >= 4 then pct = pct + 10 end
+    if verifiedDiffs >= 1 then pct = pct + 15 end
+    if verifiedDiffs >= 3 then pct = pct + 15 end
+    if uiOrInvEvs >= 2 then pct = pct + 15 end
+    if distinctActions >= 5 or verifiedDiffs >= 4 then pct = pct + 15 end
+    pct = math.min(100, pct)
+
+    local nextHint
+    if pct >= 100 then nextHint = "PLAYTEST DONE! Tap 2. SCAN -> 4. EXPORT"
+    elseif outCalls == 0 then nextHint = "Tap 1. REC & do 1 action (wait 1s)"
+    elseif verifiedDiffs < 1 then nextHint = "Pause 1s after action for VERIFIED diff"
+    elseif distinctActions < 4 then nextHint = "Try more actions (Upgrade/Hatch/Claim)"
+    else nextHint = "Almost ready! 1-2 more actions or 2. SCAN" end
+
+    return {
+        pct = pct, outCalls = outCalls, distinctActions = distinctActions,
+        verifiedDiffs = verifiedDiffs, uiOrInvEvents = uiOrInvEvs, nextHint = nextHint,
+    }
+end
+
+function AP.notifyPlaytestAction(stage, actionLabel, outcomeTag)
+    local p = AP.computePlaytestProgress()
+    AP.playtestProgress = {
+        pct = p.pct,
+        stage = stage, -- "WAITING" | "DONE" | "IDLE"
+        actionLabel = tostring(actionLabel or ""),
+        outcomeTag = outcomeTag,
+        nextHint = p.nextHint,
+        updatedAt = os.clock(),
+    }
+    if onPlaytestProgressUi then pcall(onPlaytestProgressUi, AP.playtestProgress) end
+    return AP.playtestProgress
 end
 
 -- =====================================================================
@@ -2736,7 +2796,9 @@ local function recordOutgoing(method, via, remote, ...)
         end
 
         -- Async causal before/after state diff + P0-5 Evidence Tier + Server-Push Output link + failure/reward notice
+        local actShort = subCmd or (cPath:match("([^%.]+)$") or cPath)
         if preSnap then
+            AP.notifyPlaytestAction("WAITING", actShort, nil)
             local noticeBefore = #STATE.notices
             local incomingBefore = #SPY.incoming
             task.delay(0.65, function()
@@ -2802,6 +2864,7 @@ local function recordOutgoing(method, via, remote, ...)
                     hadActualRewardGain = entry.hadActualRewardGain,
                     outcome = entry.outcome,
                 })
+                AP.notifyPlaytestAction("DONE", actShort, (tier == "VERIFIED") and "VERIFIED" or entry.outcome)
                 if SPY.spill and SPY.spill.enabled and (hadDiff or entry.hadRewardNotice or sawFail) then
                     SPY.spill.push({
                         k = "outcome",
@@ -5244,6 +5307,103 @@ function WORLD.fireNearestInteractable(maxDist)
     return false, tostring(errFire)
 end
 
+-- Option 1 (V3.9.4): Auto-Stream / Map Sweep for StreamingEnabled multi-map games
+function WORLD.collectSweepTargets(opts)
+    opts = opts or {}
+    local minDist = tonumber(opts.minSpacingStuds) or 45
+    local maxPts = tonumber(opts.maxPoints) or 16
+    local pts = {}
+    local function addPt(label, x, y, z, src)
+        if #pts >= maxPts then return end
+        x, y, z = tonumber(x), tonumber(y), tonumber(z)
+        if not (x and y and z) then return end
+        for _, p in ipairs(pts) do
+            local dx, dy, dz = p.x - x, p.y - y, p.z - z
+            if (dx * dx + dy * dy + dz * dz) < (minDist * minDist) then return end
+        end
+        pts[#pts + 1] = { label = tostring(label or "zone"), x = U.round(x, 1), y = U.round(y, 1), z = U.round(z, 1), source = src or "world" }
+    end
+    if type(opts.customPoints) == "table" then
+        for _, cp in ipairs(opts.customPoints) do addPt(cp.label, cp.x, cp.y, cp.z, "custom") end
+        return pts
+    end
+    local rep = WORLD.lastReport or WORLD.scanNow()
+    for _, sp in ipairs(rep.spawnLocations or {}) do
+        if sp.pos then addPt(sp.name, sp.pos.x, sp.pos.y, sp.pos.z, "spawn") end
+    end
+    for _, zn in ipairs(rep.detectedZones or {}) do
+        if zn.pos then addPt(zn.name, zn.pos.x, zn.pos.y, zn.pos.z, "zone") end
+    end
+    for _, tp in ipairs(rep.touchPadsAndPortals or {}) do
+        if tp.pos then addPt(tp.name, tp.pos.x, tp.pos.y, tp.pos.z, "touchpad") end
+    end
+    local function walkDataPos(tbl, prefix, depth)
+        if type(tbl) ~= "table" or depth > 4 or #pts >= maxPts then return end
+        if (tbl._t == "Vector3" or tbl._t == "CFrame") and tbl.x and tbl.y and tbl.z then
+            addPt(prefix, tbl.x, tbl.y, tbl.z, "data_module"); return
+        end
+        local cnt = 0
+        for k, v in pairs(tbl) do
+            cnt = cnt + 1; if cnt > 60 or #pts >= maxPts then break end
+            if type(v) == "table" then walkDataPos(v, tostring(k), depth + 1) end
+        end
+    end
+    for _, dm in ipairs(DATA_MOD.modules or {}) do
+        if #pts >= maxPts then break end
+        walkDataPos(dm.data, dm.name, 1)
+    end
+    return pts
+end
+
+function WORLD.sweepMapStream(opts, progressCb)
+    opts = opts or {}
+    local pts = WORLD.collectSweepTargets(opts)
+    if #pts == 0 then
+        logMsg("WARN", "Map Sweep: khong tim thay toa do khu vuc/spawn nao.")
+        return { status = "NO_TARGETS", swept = 0, total = 0 }
+    end
+    local delaySec = math.max(0.2, tonumber(opts.delaySec) or 0.45)
+    local allowTp = (opts.allowTeleport == true)
+    local origCf, hrp = nil, nil
+    if allowTp then
+        local ch = LocalPlayer.Character
+        hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+        if hrp then origCf = hrp.CFrame end
+    end
+    local swept, streamSupported = 0, false
+    for idx, pt in ipairs(pts) do
+        if AP.closed or FUZZ.emergencyStop then break end
+        if progressCb then pcall(progressCb, ("Map Sweep %d/%d: %s"):format(idx, #pts, pt.label:sub(1, 18))) end
+        local v3 = Vector3.new(pt.x, pt.y, pt.z)
+        local okReq = pcall(function() LocalPlayer:RequestStreamAroundAsync(v3) end)
+        if okReq then streamSupported = true end
+        if allowTp and hrp and hrp.Parent then
+            pcall(function() hrp.CFrame = CFrame.new(v3 + Vector3.new(0, 6, 0)) end)
+        end
+        swept = swept + 1
+        task.wait(delaySec)
+    end
+    if allowTp and origCf and hrp and hrp.Parent then
+        pcall(function() hrp.CFrame = origCf end)
+    end
+    WORLD.scanNow()
+    local rep = {
+        schema = "RUM_MAP_SWEEP_V1", sweptAtUtc = U.utc(),
+        status = (FUZZ.emergencyStop and "STOPPED" or "COMPLETED"),
+        sweptPoints = swept, totalTargets = #pts,
+        requestStreamSupported = streamSupported,
+        usedTeleport = allowTp,
+        worldCountsAfter = WORLD.lastReport and WORLD.lastReport.counts or nil,
+    }
+    WORLD.lastSweepReport = rep
+    logMsg("INFO", ("Map Sweep xong: %d/%d khu vuc (NPC=%d, Prompt=%d, Tags=%d)."):format(
+        swept, #pts,
+        (rep.worldCountsAfter and rep.worldCountsAfter.npcs or 0),
+        (rep.worldCountsAfter and rep.worldCountsAfter.prompts or 0),
+        (rep.worldCountsAfter and rep.worldCountsAfter.tags or 0)))
+    return rep
+end
+
 local UI_MAP = { lastReport = nil }
 AP.UiMap = UI_MAP
 function UI_MAP.scanNow()
@@ -5311,6 +5471,111 @@ function UI_MAP.scanNow()
     UI_MAP.lastReport = { schema = "RUM_AUTOPRO_UI_CALLBACKS_V2", capturedAtUtc = U.utc(), getconnectionsSupported = hasGetConn, screenGuisCount = #screens, buttonsMapped = #buttons, screenGuis = screens, buttons = buttons }
     logMsg("INFO", ("UI Map: %d ScreenGui, %d nut (getconnections=%s)."):format(#screens, #buttons, tostring(hasGetConn)))
     return UI_MAP.lastReport
+end
+
+-- Option 2 (V3.9.4): Safe Auto-Probe UI for side/support menus (hard-blocks Robux/Buy/Sell/Delete/Trade/Rebirth)
+local SAFE_PROBE_ALLOW_KW = {
+    "daily", "claim", "reward", "free", "gift", "playtime", "offline", "index", "codex",
+    "quest", "mission", "equipbest", "equip_best", "bestpet", "collect", "mail", "present",
+    "advent", "spin", "wheel", "code", "bonus", "checkin", "streak",
+}
+local SAFE_PROBE_BLOCK_KW = {
+    "robux", "purchase", "buy", "shop", "gamepass", "devproduct", "product", "delete",
+    "remove", "reset", "wipe", "sell", "trade", "giftbuy", "confirm", "leave", "quit",
+    "logout", "rebirth", "prestige", "spend", "pay", "destroy", "cancel", "close",
+}
+
+function UI_MAP.isSafeAutoProbeButton(pathOrName, labelText)
+    local hay = (tostring(pathOrName or "") .. " " .. tostring(labelText or "")):lower()
+    if #hay == 0 then return false, "empty" end
+    for _, bkw in ipairs(SAFE_PROBE_BLOCK_KW) do
+        if hay:find(bkw, 1, true) then return false, "blocked:" .. bkw end
+    end
+    for _, akw in ipairs(SAFE_PROBE_ALLOW_KW) do
+        if hay:find(akw, 1, true) then return true, "allowed:" .. akw end
+    end
+    return false, "not_in_allowlist"
+end
+
+function UI_MAP.autoProbeSafeButtons(opts, progressCb)
+    opts = opts or {}
+    local maxBtns = tonumber(opts.maxButtons) or 15
+    local delaySec = math.max(0.8, tonumber(opts.delaySec) or 1.15)
+    local ownUi = AP.uiRoot or playerGui:FindFirstChild("RUM_AutoPro_V3_UI")
+    local hasFireSig = (type(firesignal) == "function")
+    local hasGetConn = (type(getconnections) == "function")
+    local candidates, seenPath = {}, {}
+
+    for _, sg in ipairs(playerGui:GetChildren()) do
+        if sg ~= ownUi and sg:IsA("LayerCollector") and sg.Enabled then
+            for _, d in ipairs(sg:GetDescendants()) do
+                if #candidates >= maxBtns then break end
+                if d:IsA("GuiButton") and d.Visible then
+                    local p = U.safePath(d)
+                    if not seenPath[p] and not p:find("TouchGui", 1, true) and not p:find("RUM_AutoPro", 1, true) then
+                        local lbl = ""
+                        if d:IsA("TextButton") then pcall(function() lbl = d.Text:sub(1, 60) end) end
+                        if lbl == "" then local tl = d:FindFirstChildOfClass("TextLabel"); if tl then pcall(function() lbl = tl.Text:sub(1, 60) end) end end
+                        local okSafe, why = UI_MAP.isSafeAutoProbeButton(p, lbl)
+                        if okSafe then
+                            seenPath[p] = true
+                            candidates[#candidates + 1] = { btn = d, path = p, label = lbl ~= "" and lbl or d.Name, matched = why }
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if #candidates == 0 then
+        logMsg("WARN", "Safe UI Probe: khong co nut phu an toan nao dang hien thi.")
+        return { schema = "RUM_SAFE_UI_PROBE_V1", status = "NO_CANDIDATES", probed = 0, total = 0 }
+    end
+
+    local probed, firedDetails = 0, {}
+    for idx, c in ipairs(candidates) do
+        if AP.closed or FUZZ.emergencyStop then break end
+        if progressCb then pcall(progressCb, ("UI Probe %d/%d: %s"):format(idx, #candidates, c.label:sub(1, 16))) end
+        local beforeOut = SPY.stats.outCalls
+        STATE.lastAction = { clock = os.clock(), kind = "autoProbeClick", path = c.path, label = c.label }
+        if REC.active then REC.push("buttonClick", c.path, { label = c.label, via = "safeAutoProbe" }) end
+        local firedVia = "none"
+        if hasFireSig then
+            local ok1 = pcall(firesignal, c.btn.Activated)
+            if ok1 then firedVia = "firesignal:Activated"
+            else
+                local ok2 = pcall(firesignal, c.btn.MouseButton1Click)
+                if ok2 then firedVia = "firesignal:MouseButton1Click" end
+            end
+        elseif hasGetConn then
+            for _, sigName in ipairs({ "Activated", "MouseButton1Click" }) do
+                local okC, conns = pcall(getconnections, c.btn[sigName])
+                if okC and type(conns) == "table" and #conns > 0 then
+                    for _, cn in ipairs(conns) do
+                        if type(cn.Fire) == "function" then pcall(function() cn:Fire() end)
+                        elseif type(cn.Function) == "function" then pcall(cn.Function) end
+                    end
+                    firedVia = "getconnections:" .. sigName
+                    break
+                end
+            end
+        end
+        probed = probed + 1
+        task.wait(delaySec)
+        firedDetails[#firedDetails + 1] = {
+            path = c.path, label = c.label, matched = c.matched,
+            firedVia = firedVia, remotesTriggered = math.max(0, SPY.stats.outCalls - beforeOut),
+        }
+    end
+    local rep = {
+        schema = "RUM_SAFE_UI_PROBE_V1", probedAtUtc = U.utc(),
+        status = (FUZZ.emergencyStop and "STOPPED" or "COMPLETED"),
+        probedCount = probed, totalCandidates = #candidates,
+        results = firedDetails,
+    }
+    UI_MAP.lastProbeReport = rep
+    logMsg("INFO", ("Safe UI Probe xong: %d/%d nut phu an toan."):format(probed, #candidates))
+    return rep
 end
 
 -- =====================================================================
@@ -9544,6 +9809,28 @@ function AP.runSelfTests()
         local p = kn.profiles[1]
         return (p ~= nil and type(p["04_Output"]) == "table" and p["04_Output"].serverPushLinkedCount == 2), tostring(p and p["04_Output"] and p["04_Output"].serverPushLinkedCount)
     end }
+    tests[#tests + 1] = { "83. V3.9.4 MapSweep collectSweepTargets deduplicates nearby coordinates within spacing threshold", function()
+        local pts = WORLD.collectSweepTargets({ minSpacingStuds = 50, customPoints = {
+            { label = "Map1", x = 0, y = 10, z = 0 },
+            { label = "Map1_Near", x = 10, y = 10, z = 5 },
+            { label = "Map2", x = 200, y = 10, z = 0 },
+        } })
+        return (#pts == 2 and pts[1].label == "Map1" and pts[2].label == "Map2"), tostring(#pts)
+    end }
+    tests[#tests + 1] = { "84. V3.9.4 SafeAutoProbeUI allows Daily/EquipBest/Index & hard-blocks Robux/Buy/Delete/Rebirth", function()
+        local ok1 = UI_MAP.isSafeAutoProbeButton("PlayerGui.Daily.ClaimBtn", "Claim")
+        local ok2 = UI_MAP.isSafeAutoProbeButton("PlayerGui.Pets.EquipBest", "Equip Best")
+        local bad1 = UI_MAP.isSafeAutoProbeButton("PlayerGui.Shop.BuyRobux", "Buy 99 Robux")
+        local bad2 = UI_MAP.isSafeAutoProbeButton("PlayerGui.Pets.DeleteAll", "Delete")
+        local bad3 = UI_MAP.isSafeAutoProbeButton("PlayerGui.Rebirth.ClaimRebirth", "Rebirth")
+        return (ok1 == true and ok2 == true and bad1 == false and bad2 == false and bad3 == false), tostring(ok1) .. "|" .. tostring(bad1) .. "|" .. tostring(bad3)
+    end }
+    tests[#tests + 1] = { "85. V3.9.5 PlaytestProgress computes 0% to 100% milestones & actionable nextHint", function()
+        local p0 = AP.computePlaytestProgress({ outCalls = 0, distinctActions = 0, verifiedDiffs = 0, uiOrInvEvents = 0 })
+        local pMid = AP.computePlaytestProgress({ outCalls = 3, distinctActions = 2, verifiedDiffs = 1, uiOrInvEvents = 2 })
+        local pFull = AP.computePlaytestProgress({ outCalls = 8, distinctActions = 5, verifiedDiffs = 4, uiOrInvEvents = 6 })
+        return (p0.pct == 0 and pMid.pct == 60 and pFull.pct == 100 and pFull.nextHint:find("100%%", 1, true) == nil and pFull.nextHint:find("SCAN", 1, true) ~= nil), tostring(p0.pct) .. "|" .. tostring(pMid.pct) .. "|" .. tostring(pFull.pct)
+    end }
     local pass, fail, results = 0, 0, {}
     local totalN = #tests
     for idx, tc in ipairs(tests) do
@@ -9588,7 +9875,7 @@ local PAL = {
 }
 local function mk(cls, parent, props) local o = Instance.new(cls); for k, v in pairs(props or {}) do o[k] = v end; o.Parent = parent; return o end
 
-local BASE_W, FULL_H, COMPACT_H = 416, 304, 188
+local BASE_W, FULL_H, COMPACT_H = 416, 330, 214
 local logExpanded = AP.loadUiSettings().logExpanded
 
 local sg = Instance.new("ScreenGui")
@@ -9656,7 +9943,7 @@ end
 -- Header gon 36px voi 3 nut ngon tay: LOG, -, X
 local hdr = mk("Frame", main, { Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = PAL.panel, BorderSizePixel = 0, Active = true })
 mk("UICorner", hdr, { CornerRadius = UDim.new(0, 10) })
-mk("TextLabel", hdr, { Text = "RUM AUTO PRO x SCANxGPT V3.9.3", Position = UDim2.fromOffset(10, 4), Size = UDim2.new(1, -138, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = PAL.accent, TextXAlignment = Enum.TextXAlignment.Left })
+mk("TextLabel", hdr, { Text = "RUM AUTO PRO x SCANxGPT V3.9.5", Position = UDim2.fromOffset(10, 4), Size = UDim2.new(1, -138, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = PAL.accent, TextXAlignment = Enum.TextXAlignment.Left })
 mk("TextLabel", hdr, { Text = ("Unified Mobile+PC | UI: %s"):format(tostring(uiContainerKind)), Position = UDim2.fromOffset(10, 20), Size = UDim2.new(1, -138, 0, 13), BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 9, TextColor3 = PAL.muted, TextXAlignment = Enum.TextXAlignment.Left })
 
 local logToggleBtn = mk("TextButton", hdr, { Text = logExpanded and "LOG:ON" or "LOG:OFF", Position = UDim2.new(1, -124, 0, 4), Size = UDim2.fromOffset(52, 28), BackgroundColor3 = logExpanded and PAL.blue or PAL.sub, TextColor3 = PAL.text, Font = Enum.Font.GothamBold, TextSize = 10, BorderSizePixel = 0 })
@@ -9731,16 +10018,44 @@ local fuzzBtn = mkBtn("3. FUZZ",    212, 86, 96, 34, PAL.purple, 11)
 local expBtn  = mkBtn("4. EXPORT",  314, 86, 94, 34, PAL.green, 11)
 
 -- Hang 2: 5 nut phu nang len cao 28px (chong bam nham tren dien thoai)
-local compactBtn = mkBtn("COMPACT",   8, 126, 76, 28, PAL.sub, 10)
-local fireBtn    = mkBtn("FIRE NEAR",89, 126, 76, 28, PAL.sub, 10)
-local modeBtn    = mkBtn("LOG: ALL", 170, 126, 78, 28, PAL.sub, 10)
-local diffBtn    = mkBtn("DIFF SS",  253, 126, 74, 28, PAL.sub, 10)
+local sweepBtn   = mkBtn("MAP SWEEP", 8, 126, 76, 28, PAL.sub, 10)
+local probeBtn   = mkBtn("UI PROBE", 89, 126, 76, 28, PAL.sub, 10)
+local modeBtn    = mkBtn("LOG: ALL",170, 126, 78, 28, PAL.sub, 10)
+local fireBtn    = mkBtn("FIRE NEAR",253, 126, 74, 28, PAL.sub, 10)
 local testBtn    = mkBtn("TEST " .. tostring(AP.SELF_TEST_TOTAL),  332, 126, 76, 28, PAL.sub, 10)
 
 -- Thanh trang thai 22px (5 trang thai ro rang)
 local statusBox = mk("Frame", main, { Position = UDim2.fromOffset(8, 160), Size = UDim2.new(1, -16, 0, 22), BackgroundColor3 = PAL.panel, BorderSizePixel = 0 })
 mk("UICorner", statusBox, { CornerRadius = UDim.new(0, 6) })
-local statusLbl = mk("TextLabel", statusBox, { Text = "[NO_SAMPLES] Ready V3.9 Hardened.", Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -16, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = PAL.muted, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd })
+local statusLbl = mk("TextLabel", statusBox, { Text = "[NO_SAMPLES] Ready V3.9.5 Progress UX.", Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -16, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = PAL.muted, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd })
+
+-- Thanh tien do Playtest 20px (0% -> 100% + den bao WAIT 0.65s / OK NEXT)
+local progBg = mk("Frame", main, { Position = UDim2.fromOffset(8, 186), Size = UDim2.new(1, -16, 0, 20), BackgroundColor3 = PAL.panel, BorderSizePixel = 0, ClipsDescendants = true })
+mk("UICorner", progBg, { CornerRadius = UDim.new(0, 6) })
+local progFill = mk("Frame", progBg, { Position = UDim2.fromOffset(0, 0), Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = PAL.green, BorderSizePixel = 0 })
+mk("UICorner", progFill, { CornerRadius = UDim.new(0, 6) })
+local progLbl = mk("TextLabel", progBg, { Text = "Playtest: 0% | Tap 1. REC & do 1 action", Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -16, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = PAL.text, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 2 })
+onPlaytestProgressUi = function(pg)
+    if AP.closed or not pg then return end
+    local pct = math.clamp(tonumber(pg.pct) or 0, 0, 100)
+    progFill.Size = UDim2.new(pct / 100, 0, 1, 0)
+    if pg.stage == "WAITING" then
+        progFill.BackgroundColor3 = PAL.amber
+        progLbl.Text = ("Playtest %d%% | WAIT 0.65s (%s)..."):format(pct, tostring(pg.actionLabel):sub(1, 18))
+    elseif pct >= 100 then
+        progFill.BackgroundColor3 = PAL.accent
+        progLbl.TextColor3 = PAL.bg
+        progLbl.Text = "Playtest 100% | DONE! Tap 2. SCAN -> 4. EXPORT"
+    elseif pg.stage == "DONE" then
+        progFill.BackgroundColor3 = (pg.outcomeTag == "VERIFIED") and PAL.green or PAL.blue
+        progLbl.TextColor3 = PAL.text
+        progLbl.Text = ("Playtest %d%% | %s (%s) -> NEXT!"):format(pct, tostring(pg.outcomeTag or "OK"), tostring(pg.actionLabel):sub(1, 14))
+    else
+        progFill.BackgroundColor3 = PAL.green
+        progLbl.TextColor3 = PAL.text
+        progLbl.Text = ("Playtest %d%% | %s"):format(pct, tostring(pg.nextHint or ""))
+    end
+end
 
 local STATE_COLORS = {
     NO_SAMPLES = PAL.muted,
@@ -9767,7 +10082,7 @@ onRunStateUi = function(rs)
 end
 
 -- Khung log cuon co the an/hien bang nut LOG:ON / LOG:OFF
-local logFrame = mk("ScrollingFrame", main, { Visible = logExpanded, Position = UDim2.fromOffset(8, 188), Size = UDim2.new(1, -16, 1, -196), BackgroundColor3 = PAL.panel, BorderSizePixel = 0, ScrollBarThickness = 4, ScrollingDirection = Enum.ScrollingDirection.Y, AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.fromOffset(0, 0) })
+local logFrame = mk("ScrollingFrame", main, { Visible = logExpanded, Position = UDim2.fromOffset(8, 212), Size = UDim2.new(1, -16, 1, -220), BackgroundColor3 = PAL.panel, BorderSizePixel = 0, ScrollBarThickness = 4, ScrollingDirection = Enum.ScrollingDirection.Y, AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.fromOffset(0, 0) })
 mk("UICorner", logFrame, { CornerRadius = UDim.new(0, 7) })
 mk("UIPadding", logFrame, { PaddingTop = UDim.new(0, 5), PaddingBottom = UDim.new(0, 5), PaddingLeft = UDim.new(0, 7), PaddingRight = UDim.new(0, 7) })
 mk("UIListLayout", logFrame, { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) })
@@ -9920,37 +10235,30 @@ addConn(modeBtn.MouseButton1Click, function()
     logMsg("INFO", "Che do gop cum log capture (captureBurstCoalesceMode): " .. SPY.burstMode)
 end)
 
-addConn(compactBtn.MouseButton1Click, function()
-    if AP.busy then return end
-    task.spawn(function()
-        AP.setRunState("RUNNING", "COMPACT", "Dang xuat Compact AI JSON...")
-        local res, doc = AP.exportCompact()
-        if res.status == "FAILED" then
-            AP.setRunState("ERROR", "COMPACT", "Loi Compact AI: " .. tostring(res.error))
-        elseif doc.remotesCount == 0 then
-            AP.setRunState("NO_SAMPLES", "COMPACT", "Compact AI 0 remotes (chua co mau).")
-        else
-            AP.setRunState("COMPLETED", "COMPACT", ("Compact OK: %d rem (%.1f KB)"):format(doc.remotesCount, (tonumber(res.bytes) or 0) / 1024))
+addConn(sweepBtn.MouseButton1Click, function()
+    AP.runUiTask("map_sweep", function(valid)
+        FUZZ.emergencyStop = false
+        AP.setRunState("RUNNING", "SWEEP", "Dang quet stream cac khu vuc map...")
+        local rep = WORLD.sweepMapStream({}, function(msg)
+            if valid() then AP.setRunState("RUNNING", "SWEEP", msg) end
+        end)
+        if valid() then
+            local st = (rep.status == "NO_TARGETS") and "NO_SAMPLES" or ((rep.status == "STOPPED") and "STOPPED" or "COMPLETED")
+            AP.setRunState(st, "SWEEP", ("Map Sweep: %d/%d khu vuc."):format(rep.sweptPoints or 0, rep.totalTargets or 0))
         end
     end)
 end)
 
-addConn(diffBtn.MouseButton1Click, function()
-    task.spawn(function()
-        AP.setRunState("RUNNING", "DIFF", "Dang so sanh session truoc...")
-        local rs = select(1, buildRemoteSummaryAndStarter())
-        local d = SOS.compareWithPrevious(rs)
-        if d.status == "FIRST_SESSION_BASELINE" then
-            AP.setRunState("NO_SAMPLES", "DIFF", "Session dau tien (chua co ban cu de so sanh).")
-            logMsg("INFO", "Multi-session diff: chua co baseline session truoc.")
-        elseif d.status == "PREVIOUS_UNREADABLE" then
-            AP.setRunState("ERROR", "DIFF", "Khong doc duoc session cu: " .. tostring(d.error))
-            logMsg("WARN", tostring(d.error))
-        else
-            local msg = ("Diff vs %s: +%d moi, -%d xoa, %d doi seed"):format(
-                tostring(d.baselineSession), #(d.newRemotes or {}), #(d.removedRemotes or {}), #(d.changedSeeds or {}))
-            AP.setRunState("COMPLETED", "DIFF", msg)
-            logMsg(d.hasChanges and "WARN" or "INFO", msg)
+addConn(probeBtn.MouseButton1Click, function()
+    AP.runUiTask("ui_probe", function(valid)
+        FUZZ.emergencyStop = false
+        AP.setRunState("RUNNING", "PROBE", "Dang tu dong bam thu cac nut phu an toan...")
+        local rep = UI_MAP.autoProbeSafeButtons({}, function(msg)
+            if valid() then AP.setRunState("RUNNING", "PROBE", msg) end
+        end)
+        if valid() then
+            local st = (rep.status == "NO_CANDIDATES") and "NO_SAMPLES" or ((rep.status == "STOPPED") and "STOPPED" or "COMPLETED")
+            AP.setRunState(st, "PROBE", ("UI Probe: %d/%d nut an toan."):format(rep.probedCount or 0, rep.totalCandidates or 0))
         end
     end)
 end)
@@ -9992,6 +10300,7 @@ AP.runUiTask("hud_stats", function(valid)
         statLbl2.Text = ("Src: %d | Data: %d | GC: %d | World: %d | RAM: %.1fMB"):format(
             SRC.stats.decompiled + SRC.stats.fallbackConstants, DATA_MOD.stats.extracted, gCnt, wCnt, mb)
         syncPillAppearance()
+        if AP.playtestProgress.stage ~= "WAITING" or (os.clock() - (AP.playtestProgress.updatedAt or 0)) > 1.5 then AP.notifyPlaytestAction("IDLE", "", nil) end
         task.wait(1.5)
     end
 end)
