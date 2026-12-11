@@ -1,8 +1,14 @@
 -- =====================================================================
--- RUM_SCANxGPT V3.4.1 FIXED (Trace/JSONL Backfill + GC-First + Tier3/4 Checkcaller Sync)
--- Scope: UI preferences, UI task lifecycle, report accuracy, UTF-8 fallback,
--- export buffer cleanup, and resource diagnostics. Original gameplay/network
--- logic is unchanged. Static syntax checked; Roblox runtime not tested.
+-- RUM AUTO PRO x SCANxGPT V3.9.6 OBSIDIAN UX (V3.9.5 Core + Progress Scope Fix + Responsive HUD)
+-- Unified master build combining:
+--   * GPT V3.4 Standard Base: UTF-8 multi-byte safeJsonText, persisted UiSettings,
+--     generation-tracked UiTasks lifecycle, clean teardown report, buffer cleanup
+--   * V3.3 Core-First Engine: 5 Mandatory Core Pillars (ActionLogic, InputSchema,
+--     Preconditions, StateData, Outcome), 12-Field Function Knowledge Model,
+--     V9.15 Miners & Kaitun Live Intel, V11 Sequential JSONL/Mechanics/UI Flow, PKZIP
+--   * V3.5 Upgrades & Bugfixes: Nested Profile/Replica GC discovery, Equipment _sig
+--     before/after state diffing, Adaptive post-40 snapshots, Spill corrupt-line
+--     auto-repair, Explicit Fuzz/Burst confirmation ratios, Checkcaller diagnostics.
 -- Prior V3.2 / V3.3 changelog follows.
 -- Unified single-file scanner built on Auto Pro core + cherry-picked V9.15 & V11 Auto intelligence:
 --   * P0 Fixes (AP-P0-01..05): JSON sanitizer + field diagnostics, raw JSONL outcome lines,
@@ -141,12 +147,12 @@ if not LocalPlayer then
     end
 end
 if not LocalPlayer then
-    warn("[RUM SCANxGPT V3.4] Roblox client required.")
+    warn("[RUM AutoPro x SCANxGPT V3.9] Roblox client required.")
     return
 end
 local playerGui = LocalPlayer:WaitForChild("PlayerGui", 15)
 if not playerGui then
-    warn("[RUM SCANxGPT V3.4] Cannot access PlayerGui.")
+    warn("[RUM AutoPro x SCANxGPT V3.9] Cannot access PlayerGui.")
     return
 end
 
@@ -170,6 +176,7 @@ pcall(function()
     if type(getgenv) == "function" then
         local env = getgenv()
         if type(env.RUMAutoProClose) == "function" then pcall(env.RUMAutoProClose) end
+        if type(env.RUMScannerOneFileClose) == "function" then pcall(env.RUMScannerOneFileClose) end
     end
 end)
 do
@@ -189,8 +196,8 @@ do
 end
 
 local AP = {
-    VERSION = "3.4.1-scanxgpt-fixed",
-    SELF_TEST_TOTAL = 63,
+    VERSION = "3.9.6-obsidian-ux",
+    SELF_TEST_TOTAL = 85,
     PLACE_ID = game.PlaceId,
     PLACE_VERSION = (function() local ok, v = pcall(function() return game.PlaceVersion end); return ok and tonumber(v) or 0 end)(),
     SESSION_ID = ("AP33_%d_%04d"):format(os.time(), math.random(0, 9999)),
@@ -214,7 +221,7 @@ local AP = {
     uiRoot = nil,
     executorCaps = nil,
     encodingAudit = {},
-    lastSelfTestReport = { status = "NOT_RUN", total = 63, executed = 0, pass = 0, fail = 0, executedAtUtc = nil, results = {} },
+    lastSelfTestReport = { status = "NOT_RUN", total = 85, executed = 0, pass = 0, fail = 0, executedAtUtc = nil, results = {} },
     closed = false,
     busy = false,
     connections = {},
@@ -529,6 +536,15 @@ function AP.uiTaskReport()
         failed = mgr.failed, cancelled = mgr.cancelled, lastError = mgr.lastError }
 end
 
+function AP.setCaptureAllCallers(enabled)
+    if AP.Spy then
+        AP.Spy.captureAllCallers = (enabled == true)
+        logMsg("INFO", "SPY.captureAllCallers = " .. tostring(AP.Spy.captureAllCallers))
+        return AP.Spy.captureAllCallers
+    end
+    return false
+end
+
 function FS.caps()
     return {
         write = type(writefile) == "function",
@@ -576,9 +592,9 @@ function FS.writeVerified(filename, text, opts)
     local backend = opts.backend
     local fullPath = opts.fullPath or FS.pathFor(filename)
     text = opts.noRedact and tostring(text or "") or U.redact(tostring(text or ""))
-    local writeFn = (backend and backend.write) or writefile
-    local appendFn = (backend and backend.append) or appendfile
-    local readFn = (backend and backend.read) or readfile
+    local writeFn = (backend ~= nil) and backend.write or writefile
+    local appendFn = (backend ~= nil) and backend.append or appendfile
+    local readFn = (backend ~= nil) and backend.read or readfile
     if type(writeFn) ~= "function" then
         return { file = fullPath, name = filename, role = opts.role or "data", status = "FAILED", verifyMethod = "write_error", error = "writefile_unavailable", bytes = #text }
     end
@@ -748,10 +764,14 @@ function FS.newSpill(filePath, opts)
         if not sp.enabled then return false end
         local line = U.jenc(rec)
         if not line then return false end
-        if sp.pending() >= sp.queueMax then sp.flush(6) end
+        if sp.pending() >= sp.queueMax then
+            if type(task) == "table" and type(task.defer) == "function" then task.defer(sp.flush, 6) else sp.flush(6) end
+        end
         if sp.pending() >= sp.queueMax then sp.dropped = sp.dropped + 1; if type(opts.onDrop) == "function" then pcall(opts.onDrop, "queue_full") end; return false end
         sp.q[#sp.q + 1] = U.redact(line)
-        if sp.pending() >= sp.batch then sp.flush(2) end
+        if sp.pending() >= sp.batch then
+            if type(task) == "table" and type(task.defer) == "function" then task.defer(sp.flush, 2) else sp.flush(2) end
+        end
         return true
     end
     function sp.freezeAndRotate(nextLivePath)
@@ -891,8 +911,7 @@ function AP.evaluateCoreReadinessContract(r, allCalls)
     local hasPreconditions = (rulesN > 0) or (succN >= 1 and failN >= 1) or (succN >= 2)
 
     local diffKeysN = U.count(r.stateDiffKeys)
-    local ramRef = (AP.State and AP.State.ramDataRef) or nil
-    local hasStateData = (diffKeysN > 0) or (type(ramRef) == "table" and next(ramRef) ~= nil)
+    local hasStateData = (diffKeysN > 0)
 
     local hasOutcome = (r.hasVerifiedPositive == true) or (r.hasVerifiedStateDiff == true) or (r.claimStatusObserved == true) or (r.actualRewardObserved == true) or (r.hasFailureSignals == true)
 
@@ -1373,6 +1392,67 @@ function AP.setRunState(state, phase, detail)
     }
     if onRunStateUi then pcall(onRunStateUi, AP.runState) end
     return AP.runState
+end
+
+-- V3.9.5: Real-Time Playtest Progress & Action Lock-In Indicator (0% -> 100%)
+AP.playtestProgress = { pct = 0, phase = "IDLE", waitingAction = nil, lastResult = nil, updatedAt = 0 }
+local onPlaytestProgressUi = nil
+
+function AP.computePlaytestProgress(opts)
+    opts = opts or {}
+    local spyRef, recRef, trkRef = AP.Spy, AP.Recorder, AP.Trackers
+    local outCalls = tonumber(opts.outCalls) or (spyRef and spyRef.stats and spyRef.stats.outCalls) or 0
+    local distinctActions = tonumber(opts.distinctActions)
+    if not distinctActions then
+        local seenAct = {}
+        for rp, r in pairs((spyRef and spyRef.byRemote) or {}) do
+            if (r.callsOut or 0) > 0 then
+                local hasSub = false
+                for sc in pairs(r.subCommands or {}) do seenAct[rp .. ":" .. sc] = true; hasSub = true end
+                if not hasSub then seenAct[rp] = true end
+            end
+        end
+        distinctActions = U.count(seenAct)
+    end
+    local verifiedDiffs = tonumber(opts.verifiedDiffs) or #AP.getVerifiedStateChanges()
+    local uiOrInvEvs = tonumber(opts.uiOrInvEvents) or (#((recRef and recRef.events) or {}) + #((trkRef and trkRef.invEvents) or {}))
+
+    local pct = 0
+    if outCalls >= 1 then pct = pct + 10 end
+    if outCalls >= 3 then pct = pct + 10 end
+    if distinctActions >= 2 then pct = pct + 10 end
+    if distinctActions >= 4 then pct = pct + 10 end
+    if verifiedDiffs >= 1 then pct = pct + 15 end
+    if verifiedDiffs >= 3 then pct = pct + 15 end
+    if uiOrInvEvs >= 2 then pct = pct + 15 end
+    if distinctActions >= 5 or verifiedDiffs >= 4 then pct = pct + 15 end
+    pct = math.min(100, pct)
+
+    local nextHint
+    if pct >= 100 then nextHint = "PLAYTEST DONE! Tap 2. SCAN -> 4. EXPORT"
+    elseif outCalls == 0 then nextHint = "Tap 1. REC & do 1 action (wait 1s)"
+    elseif verifiedDiffs < 1 then nextHint = "Pause 1s after action for VERIFIED diff"
+    elseif distinctActions < 4 then nextHint = "Try more actions (Upgrade/Hatch/Claim)"
+    else nextHint = "Almost ready! 1-2 more actions or 2. SCAN" end
+
+    return {
+        pct = pct, outCalls = outCalls, distinctActions = distinctActions,
+        verifiedDiffs = verifiedDiffs, uiOrInvEvents = uiOrInvEvs, nextHint = nextHint,
+    }
+end
+
+function AP.notifyPlaytestAction(stage, actionLabel, outcomeTag)
+    local p = AP.computePlaytestProgress()
+    AP.playtestProgress = {
+        pct = p.pct,
+        stage = stage, -- "WAITING" | "DONE" | "IDLE"
+        actionLabel = tostring(actionLabel or ""),
+        outcomeTag = outcomeTag,
+        nextHint = p.nextHint,
+        updatedAt = os.clock(),
+    }
+    if onPlaytestProgressUi then pcall(onPlaytestProgressUi, AP.playtestProgress) end
+    return AP.playtestProgress
 end
 
 -- =====================================================================
@@ -1923,12 +2003,12 @@ function STATE.snapshot()
     table.sort(tools)
     s["Tools.count"] = #tools
     s["Tools.list"] = table.concat(tools, ","):sub(1, 200)
-    -- V3.2 Live RAM / Server-Push PlayerData Bridge (solves VerifiedDiff=0 when game stores Cash/Bag/Daily/Index in RAM)
+    -- V3.5 Live RAM / Server-Push PlayerData Bridge (numbers, strings, table lengths + equipment/loadout _sig)
     if type(STATE.ramDataRef) == "table" then
         local addedRam = 0
         pcall(function()
             for rk, rv in next, STATE.ramDataRef do
-                if addedRam >= 64 then break end
+                if addedRam >= 72 then break end
                 if type(rk) == "string" and #rk >= 2 and #rk <= 32 then
                     local tv = type(rv)
                     if tv == "number" and rv == rv and rv ~= math.huge and rv ~= -math.huge then
@@ -1938,9 +2018,35 @@ function STATE.snapshot()
                     elseif tv == "string" and #rv <= 48 then
                         s["RamData." .. rk] = rv; addedRam = addedRam + 1
                     elseif tv == "table" then
-                        local tCnt = 0
-                        for _ in next, rv do tCnt = tCnt + 1; if tCnt > 500 then break end end
+                        local tCnt, sigParts = 0, {}
+                        local lowK = rk:lower()
+                        local wantSig = (lowK:find("equip", 1, true) or lowK:find("pet", 1, true) or lowK:find("weapon", 1, true)
+                            or lowK:find("bow", 1, true) or lowK:find("sword", 1, true) or lowK:find("team", 1, true)
+                            or lowK:find("loadout", 1, true) or lowK:find("slot", 1, true) or lowK:find("active", 1, true)
+                            or lowK:find("tool", 1, true)) ~= nil
+                        for sk, sv in next, rv do
+                            tCnt = tCnt + 1
+                            if wantSig and #sigParts < 16 then
+                                local lbl = nil
+                                if type(sv) == "string" or type(sv) == "number" then lbl = tostring(sv)
+                                elseif type(sv) == "table" then
+                                    local nm = rawget(sv, "Name") or rawget(sv, "Id") or rawget(sv, "PetId") or rawget(sv, "ItemId")
+                                    if nm ~= nil then lbl = tostring(nm) end
+                                end
+                                if lbl and #lbl > 0 then
+                                    sigParts[#sigParts + 1] = (type(sk) == "string") and (sk .. ":" .. lbl) or lbl
+                                elseif type(sk) == "string" then
+                                    sigParts[#sigParts + 1] = sk
+                                end
+                            end
+                            if tCnt > 500 then break end
+                        end
                         s["RamData." .. rk .. "_len"] = tCnt; addedRam = addedRam + 1
+                        if wantSig and #sigParts > 0 and addedRam < 72 then
+                            table.sort(sigParts)
+                            s["RamData." .. rk .. "_sig"] = table.concat(sigParts, ","):sub(1, 140)
+                            addedRam = addedRam + 1
+                        end
                     end
                 end
             end
@@ -2527,9 +2633,10 @@ local function getCallingScriptPath()
     return nil
 end
 
-local spyRecording = false
+local spyRecThreads = setmetatable({}, { __mode = "k" })
 local function recordOutgoing(method, via, remote, ...)
-    if spyRecording then SPY.stats.skippedByReentry = SPY.stats.skippedByReentry + 1; return nil end
+    local co = coroutine.running()
+    if co and spyRecThreads[co] then SPY.stats.skippedByReentry = SPY.stats.skippedByReentry + 1; return nil end
     if SPY.fuzzBusy then SPY.stats.skippedByFuzzBusy = SPY.stats.skippedByFuzzBusy + 1; return nil end
     if not SPY.enabled or AP.closed then return nil end
     if typeof(remote) ~= "Instance" then return nil end
@@ -2539,7 +2646,7 @@ local function recordOutgoing(method, via, remote, ...)
         return nil
     end
 
-    spyRecording = true
+    if co then spyRecThreads[co] = true end
     local tHook0 = os.clock()
     local rawArgs = table.pack(...)
     local created = nil
@@ -2598,9 +2705,13 @@ local function recordOutgoing(method, via, remote, ...)
         if trig and trig.path then r.triggers[trig.path] = (r.triggers[trig.path] or 0) + 1 end
 
         local preSnap = nil
-        if r.callsOut <= 40 then
+        local subChanged = (subCmd ~= nil and r.lastSnapSubCmd ~= subCmd)
+        local timeDue = (r.lastSnapClock == nil or (now - r.lastSnapClock) >= 1.5)
+        if r.callsOut <= 40 or subChanged or (r.callsOut % 5 == 0 and timeDue) then
             local tSnap0 = os.clock()
             preSnap = STATE.snapshot()
+            r.lastSnapClock = now
+            r.lastSnapSubCmd = subCmd
             PERF.recordSnapshotMs((os.clock() - tSnap0) * 1000)
         end
         local pPos = nil
@@ -2685,9 +2796,12 @@ local function recordOutgoing(method, via, remote, ...)
             if not pushed then TRACE.markStage2(entry.eventId, "DROPPED_BY_SPILL") end
         end
 
-        -- Async causal before/after state diff + P0-5 Evidence Tier + failure & reward notice check
+        -- Async causal before/after state diff + P0-5 Evidence Tier + Server-Push Output link + failure/reward notice
+        local actShort = subCmd or (cPath:match("([^%.]+)$") or cPath)
         if preSnap then
+            AP.notifyPlaytestAction("WAITING", actShort, nil)
             local noticeBefore = #STATE.notices
+            local incomingBefore = #SPY.incoming
             task.delay(0.65, function()
                 if AP.closed then return end
                 local tSnap1 = os.clock()
@@ -2726,8 +2840,20 @@ local function recordOutgoing(method, via, remote, ...)
                         end
                     end
                 end
+                local pushReplies = nil
+                if #SPY.incoming > incomingBefore then
+                    pushReplies = {}
+                    for ii = incomingBefore + 1, math.min(#SPY.incoming, incomingBefore + 4) do
+                        local inc = SPY.incoming[ii]
+                        if inc then pushReplies[#pushReplies + 1] = { remote = inc.remote, subCommand = inc.subCommand, argsLuau = inc.argsLuau } end
+                    end
+                    if #pushReplies > 0 then
+                        entry.serverPushResponses = pushReplies
+                        r.serverPushLinkedCount = (r.serverPushLinkedCount or 0) + 1
+                    end
+                end
                 if not sawFail and not hadDiff then
-                    entry.outcome = sawReward and "reward_notice_only" or "no_change"
+                    entry.outcome = sawReward and "reward_notice_only" or (pushReplies and "server_push_ack" or "no_change")
                 end
                 entry.hadActualRewardGain = actualGain and (tier == "VERIFIED")
                 TRACE.updateOutcome(entry.eventId, {
@@ -2739,6 +2865,7 @@ local function recordOutgoing(method, via, remote, ...)
                     hadActualRewardGain = entry.hadActualRewardGain,
                     outcome = entry.outcome,
                 })
+                AP.notifyPlaytestAction("DONE", actShort, (tier == "VERIFIED") and "VERIFIED" or entry.outcome)
                 if SPY.spill and SPY.spill.enabled and (hadDiff or entry.hadRewardNotice or sawFail) then
                     SPY.spill.push({
                         k = "outcome",
@@ -2759,7 +2886,7 @@ local function recordOutgoing(method, via, remote, ...)
         end
     end)
     if not ok then SPY.stats.errors = SPY.stats.errors + 1 end
-    spyRecording = false
+    if co then spyRecThreads[co] = nil end
     PERF.recordHookMs((os.clock() - tHook0) * 1000)
     return created
 end
@@ -3189,6 +3316,9 @@ function SPY.start()
             tickN = tickN + 1
             if SPY.spill and SPY.spill.pending() > 0 then pcall(SPY.spill.flush, 6) end
             pcall(SPY.retryPendingInvokes)
+            if tickN == 4 and SPY.stats.outCalls == 0 and SPY.stats.skippedByCheckcaller >= 5 and not SPY.captureAllCallers then
+                logMsg("WARN", ("Phat hien %d Remote bi loc boi checkcaller() khi outCalls=0. Goi AP.setCaptureAllCallers(true) neu executor bao sai checkcaller."):format(SPY.stats.skippedByCheckcaller))
+            end
             if tickN % 8 == 0 and (SPY.hookMode == "hookmetamethod" or SPY.hookMode == "rawmetatable") then
                 local b0 = SPY.stats.namecallSeen
                 pcall(function() return game:GetService("Players") end)
@@ -3897,17 +4027,68 @@ function TRACK.captureMultiSourceInventory()
             end
         end
     end
-    local gcInvHints = {}
-    local liveGc = AP.LiveGC
-    if liveGc and liveGc.lastReport and type(liveGc.lastReport.gcLiveDataTables) == "table" then
-        for _, tbl in ipairs(liveGc.lastReport.gcLiveDataTables) do
-            if type(tbl.data) == "table" then
-                for _, k in ipairs({ "Inventory", "Pets", "Animals", "Items", "Weapons", "Equipped", "Bows" }) do
-                    local sub = tbl.data[k]
-                    if type(sub) == "table" and #gcInvHints < 12 then
-                        gcInvHints[#gcInvHints + 1] = { key = k, entriesCount = U.count(sub), sample = SER.toJsonSafe(sub, {}, 0, { nodes = 0, maxNodes = 80 }) }
+    local gcInvHints, equippedPetsList = {}, {}
+    local function extractRamTableItems(srcTbl, srcLabel)
+        if type(srcTbl) ~= "table" then return end
+        local seenSrc = false
+        pcall(function()
+            for k, sub in next, srcTbl do
+                if type(k) == "string" and type(sub) == "table" then
+                    local kl = k:lower()
+                    local isEquipKey = (kl:find("equip", 1, true) or kl:find("activepet", 1, true) or kl:find("team", 1, true) or kl:find("loadout", 1, true)) ~= nil
+                    local isPetKey = (kl:find("pet", 1, true) or kl:find("animal", 1, true) or kl:find("mount", 1, true)) ~= nil
+                    local isInvKey = isEquipKey or isPetKey or (kl == "inventory" or kl == "bag" or kl == "items" or kl == "weapons" or kl == "bows" or kl == "swords" or kl == "tools" or kl == "gear")
+                    if isInvKey then
+                        if not seenSrc then seenSrc = true; sourcesScanned[#sourcesScanned + 1] = srcLabel end
+                        if #gcInvHints < 16 then
+                            gcInvHints[#gcInvHints + 1] = { source = srcLabel, key = k, entriesCount = U.count(sub), sample = SER.toJsonSafe(sub, {}, 0, { nodes = 0, maxNodes = 80 }) }
+                        end
+                        local addedFromSub = 0
+                        for sk, sv in next, sub do
+                            if #items >= 300 or addedFromSub >= 40 then break end
+                            local nm, qty, lvl, rar, pow, isEq = nil, nil, nil, nil, nil, isEquipKey
+                            if type(sv) == "string" or type(sv) == "number" then
+                                nm = tostring(sv)
+                            elseif type(sv) == "boolean" and sv == true then
+                                nm = tostring(sk)
+                            elseif type(sv) == "table" then
+                                nm = tostring(rawget(sv, "Name") or rawget(sv, "Id") or rawget(sv, "PetId") or rawget(sv, "ItemId") or sk)
+                                qty = tonumber(rawget(sv, "Quantity") or rawget(sv, "Count") or rawget(sv, "Amount"))
+                                lvl = tonumber(rawget(sv, "Level") or rawget(sv, "Tier"))
+                                rar = rawget(sv, "Rarity") or rawget(sv, "Quality")
+                                pow = tonumber(rawget(sv, "Power") or rawget(sv, "Damage") or rawget(sv, "Multiplier"))
+                                if rawget(sv, "Equipped") == true or rawget(sv, "IsEquipped") == true then isEq = true end
+                            end
+                            if nm and #nm > 0 then
+                                addedFromSub = addedFromSub + 1
+                                local loc = srcLabel .. "." .. k
+                                local key = loc .. ":" .. tostring(sk)
+                                if not byKey[key] then
+                                    local row = { key = key, name = nm, className = isPetKey and "RamPet" or "RamItem", location = loc, equipped = isEq, quantity = qty, level = lvl, rarity = rar, power = pow }
+                                    items[#items + 1] = row
+                                    byKey[key] = row
+                                    if isEq then
+                                        equippedList[#equippedList + 1] = { name = nm, location = loc, slot = tostring(sk) }
+                                        if isPetKey or kl:find("pet", 1, true) or kl:find("team", 1, true) then
+                                            equippedPetsList[#equippedPetsList + 1] = { name = nm, location = loc, slot = tostring(sk), power = pow, level = lvl }
+                                        end
+                                    end
+                                end
+                            end
+                        end
                     end
                 end
+            end
+        end)
+    end
+    if type(STATE.ramDataRef) == "table" then
+        extractRamTableItems(STATE.ramDataRef, "RamData")
+    end
+    local liveGc = AP.LiveGC
+    if liveGc and liveGc.lastReport and type(liveGc.lastReport.gcLiveDataTables) == "table" then
+        for gi, tbl in ipairs(liveGc.lastReport.gcLiveDataTables) do
+            if type(tbl.data) == "table" then
+                extractRamTableItems(tbl.data, "GC_Table_" .. tostring(gi))
             end
         end
     end
@@ -3915,6 +4096,8 @@ function TRACK.captureMultiSourceInventory()
         totalItems = #items,
         equippedCount = #equippedList,
         equippedItems = equippedList,
+        equippedPetsCount = #equippedPetsList,
+        equippedPets = equippedPetsList,
         items = items,
         byKey = byKey,
         sourcesScanned = sourcesScanned,
@@ -3976,7 +4159,10 @@ function TRACK.getInventoryHistoryReport()
         events = TRACK.invEvents,
         currentInventoryCount = snap.totalItems,
         currentInventory = snap.items,
+        currentEquippedCount = snap.equippedCount,
         currentEquipped = snap.equippedItems,
+        currentEquippedPetsCount = snap.equippedPetsCount,
+        currentEquippedPets = snap.equippedPets,
         gcInventoryHints = snap.gcInventoryHints,
     }
 end
@@ -4828,7 +5014,31 @@ end
 -- =====================================================================
 local GC_SCAN = { lastReport = nil }
 AP.LiveGC = GC_SCAN
-local GC_KEYS = { __rumInternal = true, Coins = true, Cash = true, Money = true, Gems = true, Diamonds = true, Gold = true, Wins = true, Level = true, XP = true, Rebirth = true, Rebirths = true, Power = true, Strength = true, Inventory = true, Pets = true, Animals = true, Equipped = true, Items = true, Weapons = true, Bows = true, Quests = true, Rewards = true, Upgrades = true, PlayerData = true, Profile = true, SaveData = true, Stats = true, Training = true, Plot = true, Cooldowns = true }
+local GC_KEYS = {
+    __rumInternal = true,
+    coins = true, cash = true, money = true, gems = true, diamonds = true, gold = true, wins = true,
+    level = true, xp = true, exp = true, rebirth = true, rebirths = true, power = true, strength = true,
+    inventory = true, pets = true, animals = true, equipped = true, items = true, weapons = true, bows = true,
+    quests = true, rewards = true, upgrades = true, playerdata = true, profile = true, savedata = true,
+    stats = true, training = true, plot = true, cooldowns = true, data = true, currency = true, currencies = true,
+    bag = true, backpack = true, damage = true, speed = true, stage = true, world = true, zone = true,
+}
+local GC_CONTAINER_KEYS = { Data = true, data = true, PlayerData = true, playerData = true, Profile = true, profile = true, Stats = true, stats = true, SaveData = true, _data = true }
+
+local function scoreGcCandidateTable(tbl)
+    local hits, cnt, allBoolTrue = {}, 0, true
+    pcall(function()
+        for k, v in next, tbl do
+            cnt = cnt + 1; if cnt > 120 then break end
+            if v ~= true then allBoolTrue = false end
+            if type(k) == "string" and k ~= "__rumInternal" and GC_KEYS[k:lower()] then
+                hits[#hits + 1] = k
+            end
+        end
+    end)
+    if #hits >= 2 and not allBoolTrue then return hits, cnt end
+    return nil, cnt
+end
 
 function GC_SCAN.scanNow()
     local liveState = STATE.snapshot()
@@ -4865,24 +5075,33 @@ function GC_SCAN.scanNow()
                             gcRemotes[#gcRemotes + 1] = { wrapperName = tostring(rNm or "?"), remote = U.safePath(rInst), className = rInst.ClassName }
                         end
                     elseif #gcTables < 40 then
-                        local hits, cnt, allBoolTrue = {}, 0, true
-                        pcall(function()
-                            for k, v in next, obj do
-                                cnt = cnt + 1; if cnt > 120 then break end
-                                if v ~= true then allBoolTrue = false end
-                                if type(k) == "string" and k ~= "__rumInternal" and GC_KEYS[k] then hits[#hits + 1] = k end
-                            end
-                        end)
-                        -- Skip pure keyword lookup sets (where every value is boolean true) to prevent self-capture
-                        if #hits >= 2 and not allBoolTrue then
-                            local safeData = SER.toJsonSafe(obj, {}, 0, { nodes = 0, maxNodes = 800 })
+                        local targetTbl, targetPrefix = obj, nil
+                        local hits, cnt = scoreGcCandidateTable(obj)
+                        if not hits then
+                            -- Inspect 1-level nested Data/Profile/PlayerData sub-tables (Knit / ProfileService / ReplicaService)
+                            pcall(function()
+                                for ck in next, GC_CONTAINER_KEYS do
+                                    local sub = rawget(obj, ck)
+                                    if type(sub) == "table" and not seen[sub] and rawget(sub, "__rumInternal") ~= true then
+                                        local subHits, subCnt = scoreGcCandidateTable(sub)
+                                        if subHits then
+                                            seen[sub] = true
+                                            targetTbl, targetPrefix, hits, cnt = sub, ck, subHits, subCnt
+                                            break
+                                        end
+                                    end
+                                end
+                            end)
+                        end
+                        if hits then
+                            local safeData = SER.toJsonSafe(targetTbl, {}, 0, { nodes = 0, maxNodes = 800 })
                             local encSafe = U.jenc(safeData)
                             local cHash = encSafe and U.hash(encSafe) or ("unenc_" .. tostring(i))
                             if not seenContentHash[cHash] then
                                 seenContentHash[cHash] = true
-                                gcTables[#gcTables + 1] = { matchedKeys = hits, totalKeys = cnt, contentHash = cHash, data = safeData }
+                                gcTables[#gcTables + 1] = { containerKey = targetPrefix, matchedKeys = hits, totalKeys = cnt, contentHash = cHash, data = safeData }
                                 local score = #hits * 10 + cnt
-                                if score > bestPlayerDataScore then bestPlayerDataScore = score; bestPlayerDataTbl = obj end
+                                if score > bestPlayerDataScore then bestPlayerDataScore = score; bestPlayerDataTbl = targetTbl end
                             end
                         end
                     end
@@ -5089,6 +5308,103 @@ function WORLD.fireNearestInteractable(maxDist)
     return false, tostring(errFire)
 end
 
+-- Option 1 (V3.9.4): Auto-Stream / Map Sweep for StreamingEnabled multi-map games
+function WORLD.collectSweepTargets(opts)
+    opts = opts or {}
+    local minDist = tonumber(opts.minSpacingStuds) or 45
+    local maxPts = tonumber(opts.maxPoints) or 16
+    local pts = {}
+    local function addPt(label, x, y, z, src)
+        if #pts >= maxPts then return end
+        x, y, z = tonumber(x), tonumber(y), tonumber(z)
+        if not (x and y and z) then return end
+        for _, p in ipairs(pts) do
+            local dx, dy, dz = p.x - x, p.y - y, p.z - z
+            if (dx * dx + dy * dy + dz * dz) < (minDist * minDist) then return end
+        end
+        pts[#pts + 1] = { label = tostring(label or "zone"), x = U.round(x, 1), y = U.round(y, 1), z = U.round(z, 1), source = src or "world" }
+    end
+    if type(opts.customPoints) == "table" then
+        for _, cp in ipairs(opts.customPoints) do addPt(cp.label, cp.x, cp.y, cp.z, "custom") end
+        return pts
+    end
+    local rep = WORLD.lastReport or WORLD.scanNow()
+    for _, sp in ipairs(rep.spawnLocations or {}) do
+        if sp.pos then addPt(sp.name, sp.pos.x, sp.pos.y, sp.pos.z, "spawn") end
+    end
+    for _, zn in ipairs(rep.detectedZones or {}) do
+        if zn.pos then addPt(zn.name, zn.pos.x, zn.pos.y, zn.pos.z, "zone") end
+    end
+    for _, tp in ipairs(rep.touchPadsAndPortals or {}) do
+        if tp.pos then addPt(tp.name, tp.pos.x, tp.pos.y, tp.pos.z, "touchpad") end
+    end
+    local function walkDataPos(tbl, prefix, depth)
+        if type(tbl) ~= "table" or depth > 4 or #pts >= maxPts then return end
+        if (tbl._t == "Vector3" or tbl._t == "CFrame") and tbl.x and tbl.y and tbl.z then
+            addPt(prefix, tbl.x, tbl.y, tbl.z, "data_module"); return
+        end
+        local cnt = 0
+        for k, v in pairs(tbl) do
+            cnt = cnt + 1; if cnt > 60 or #pts >= maxPts then break end
+            if type(v) == "table" then walkDataPos(v, tostring(k), depth + 1) end
+        end
+    end
+    for _, dm in ipairs(DATA_MOD.modules or {}) do
+        if #pts >= maxPts then break end
+        walkDataPos(dm.data, dm.name, 1)
+    end
+    return pts
+end
+
+function WORLD.sweepMapStream(opts, progressCb)
+    opts = opts or {}
+    local pts = WORLD.collectSweepTargets(opts)
+    if #pts == 0 then
+        logMsg("WARN", "Map Sweep: khong tim thay toa do khu vuc/spawn nao.")
+        return { status = "NO_TARGETS", swept = 0, total = 0 }
+    end
+    local delaySec = math.max(0.2, tonumber(opts.delaySec) or 0.45)
+    local allowTp = (opts.allowTeleport == true)
+    local origCf, hrp = nil, nil
+    if allowTp then
+        local ch = LocalPlayer.Character
+        hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+        if hrp then origCf = hrp.CFrame end
+    end
+    local swept, streamSupported = 0, false
+    for idx, pt in ipairs(pts) do
+        if AP.closed or FUZZ.emergencyStop then break end
+        if progressCb then pcall(progressCb, ("Map Sweep %d/%d: %s"):format(idx, #pts, pt.label:sub(1, 18))) end
+        local v3 = Vector3.new(pt.x, pt.y, pt.z)
+        local okReq = pcall(function() LocalPlayer:RequestStreamAroundAsync(v3) end)
+        if okReq then streamSupported = true end
+        if allowTp and hrp and hrp.Parent then
+            pcall(function() hrp.CFrame = CFrame.new(v3 + Vector3.new(0, 6, 0)) end)
+        end
+        swept = swept + 1
+        task.wait(delaySec)
+    end
+    if allowTp and origCf and hrp and hrp.Parent then
+        pcall(function() hrp.CFrame = origCf end)
+    end
+    WORLD.scanNow()
+    local rep = {
+        schema = "RUM_MAP_SWEEP_V1", sweptAtUtc = U.utc(),
+        status = (FUZZ.emergencyStop and "STOPPED" or "COMPLETED"),
+        sweptPoints = swept, totalTargets = #pts,
+        requestStreamSupported = streamSupported,
+        usedTeleport = allowTp,
+        worldCountsAfter = WORLD.lastReport and WORLD.lastReport.counts or nil,
+    }
+    WORLD.lastSweepReport = rep
+    logMsg("INFO", ("Map Sweep xong: %d/%d khu vuc (NPC=%d, Prompt=%d, Tags=%d)."):format(
+        swept, #pts,
+        (rep.worldCountsAfter and rep.worldCountsAfter.npcs or 0),
+        (rep.worldCountsAfter and rep.worldCountsAfter.prompts or 0),
+        (rep.worldCountsAfter and rep.worldCountsAfter.tags or 0)))
+    return rep
+end
+
 local UI_MAP = { lastReport = nil }
 AP.UiMap = UI_MAP
 function UI_MAP.scanNow()
@@ -5108,32 +5424,42 @@ function UI_MAP.scanNow()
                         if lbl == "" then local tl = d:FindFirstChildOfClass("TextLabel"); if tl then pcall(function() lbl = tl.Text:sub(1, 60) end) end end
                         local callbacks = {}
                         if hasGetConn then
-                            for _, sigName in ipairs({ "Activated", "MouseButton1Click" }) do
-                                local okC, conns = pcall(getconnections, d[sigName])
-                                if okC and type(conns) == "table" then
-                                    for _, cn in ipairs(conns) do
-                                        if #callbacks >= 3 then break end
-                                        local fn = cn.Function
-                                        if type(fn) == "function" then
-                                            local cbInfo = { signal = sigName }
-                                            if type(debug) == "table" and type(debug.info) == "function" then
-                                                local okI, s, l, n = pcall(debug.info, fn, "sln")
-                                                if okI then cbInfo.source = tostring(s); cbInfo.line = l; cbInfo.name = n end
-                                            end
-                                            if getConst then
-                                                local okK, ks = pcall(getConst, fn)
-                                                if okK and type(ks) == "table" then
-                                                    local sHints = {}
-                                                    for _, kv in pairs(ks) do if type(kv) == "string" and #kv >= 2 and #kv <= 48 and #sHints < 12 then sHints[#sHints + 1] = kv end end
-                                                    if #sHints > 0 then cbInfo.stringConstants = sHints end
+                            local function collectBtnSigs(targetObj, isInherited)
+                                for _, sigName in ipairs({ "Activated", "MouseButton1Click", "MouseButton1Down", "MouseButton1Up", "InputBegan" }) do
+                                    if #callbacks >= 4 then break end
+                                    local okS, sigObj = pcall(function() return targetObj[sigName] end)
+                                    if okS and sigObj ~= nil then
+                                        local okC, conns = pcall(getconnections, sigObj)
+                                        if okC and type(conns) == "table" then
+                                            for _, cn in ipairs(conns) do
+                                                if #callbacks >= 4 then break end
+                                                local fn = cn.Function
+                                                if type(fn) == "function" then
+                                                    local cbInfo = { signal = sigName, inheritedFromParent = isInherited or nil }
+                                                    if type(debug) == "table" and type(debug.info) == "function" then
+                                                        local okI, s, l, n = pcall(debug.info, fn, "sln")
+                                                        if okI then cbInfo.source = tostring(s); cbInfo.line = l; cbInfo.name = n end
+                                                    end
+                                                    if getConst then
+                                                        local okK, ks = pcall(getConst, fn)
+                                                        if okK and type(ks) == "table" then
+                                                            local sHints = {}
+                                                            for _, kv in pairs(ks) do if type(kv) == "string" and #kv >= 2 and #kv <= 48 and #sHints < 12 then sHints[#sHints + 1] = kv end end
+                                                            if #sHints > 0 then cbInfo.stringConstants = sHints end
+                                                        end
+                                                    end
+                                                    local upv = extractUpvalueHintsReadOnly(fn, { maxStr = 10, maxNum = 8, maxRem = 6, maxTblKeys = 10 })
+                                                    if upv then cbInfo.upvalues = upv end
+                                                    callbacks[#callbacks + 1] = cbInfo
                                                 end
                                             end
-                                            local upv = extractUpvalueHintsReadOnly(fn, { maxStr = 10, maxNum = 8, maxRem = 6, maxTblKeys = 10 })
-                                            if upv then cbInfo.upvalues = upv end
-                                            callbacks[#callbacks + 1] = cbInfo
                                         end
                                     end
                                 end
+                            end
+                            collectBtnSigs(d, false)
+                            if #callbacks == 0 and d.Parent and d.Parent:IsA("GuiObject") then
+                                collectBtnSigs(d.Parent, true)
                             end
                         end
                         buttons[#buttons + 1] = { screenGui = sg.Name, name = d.Name, path = U.safePath(d), label = lbl, visible = d.Visible, screenEnabled = sg.Enabled, callbacks = (#callbacks > 0) and callbacks or nil }
@@ -5148,20 +5474,131 @@ function UI_MAP.scanNow()
     return UI_MAP.lastReport
 end
 
+-- Option 2 (V3.9.4): Safe Auto-Probe UI for side/support menus (hard-blocks Robux/Buy/Sell/Delete/Trade/Rebirth)
+local SAFE_PROBE_ALLOW_KW = {
+    "daily", "claim", "reward", "free", "gift", "playtime", "offline", "index", "codex",
+    "quest", "mission", "equipbest", "equip_best", "bestpet", "collect", "mail", "present",
+    "advent", "spin", "wheel", "code", "bonus", "checkin", "streak",
+}
+local SAFE_PROBE_BLOCK_KW = {
+    "robux", "purchase", "buy", "shop", "gamepass", "devproduct", "product", "delete",
+    "remove", "reset", "wipe", "sell", "trade", "giftbuy", "confirm", "leave", "quit",
+    "logout", "rebirth", "prestige", "spend", "pay", "destroy", "cancel", "close",
+}
+
+function UI_MAP.isSafeAutoProbeButton(pathOrName, labelText)
+    local hay = (tostring(pathOrName or "") .. " " .. tostring(labelText or "")):lower()
+    if #hay == 0 then return false, "empty" end
+    for _, bkw in ipairs(SAFE_PROBE_BLOCK_KW) do
+        if hay:find(bkw, 1, true) then return false, "blocked:" .. bkw end
+    end
+    for _, akw in ipairs(SAFE_PROBE_ALLOW_KW) do
+        if hay:find(akw, 1, true) then return true, "allowed:" .. akw end
+    end
+    return false, "not_in_allowlist"
+end
+
+function UI_MAP.autoProbeSafeButtons(opts, progressCb)
+    opts = opts or {}
+    local maxBtns = tonumber(opts.maxButtons) or 15
+    local delaySec = math.max(0.8, tonumber(opts.delaySec) or 1.15)
+    local ownUi = AP.uiRoot or playerGui:FindFirstChild("RUM_AutoPro_V3_UI")
+    local hasFireSig = (type(firesignal) == "function")
+    local hasGetConn = (type(getconnections) == "function")
+    local candidates, seenPath = {}, {}
+
+    for _, sg in ipairs(playerGui:GetChildren()) do
+        if sg ~= ownUi and sg:IsA("LayerCollector") and sg.Enabled then
+            for _, d in ipairs(sg:GetDescendants()) do
+                if #candidates >= maxBtns then break end
+                if d:IsA("GuiButton") and d.Visible then
+                    local p = U.safePath(d)
+                    if not seenPath[p] and not p:find("TouchGui", 1, true) and not p:find("RUM_AutoPro", 1, true) then
+                        local lbl = ""
+                        if d:IsA("TextButton") then pcall(function() lbl = d.Text:sub(1, 60) end) end
+                        if lbl == "" then local tl = d:FindFirstChildOfClass("TextLabel"); if tl then pcall(function() lbl = tl.Text:sub(1, 60) end) end end
+                        local okSafe, why = UI_MAP.isSafeAutoProbeButton(p, lbl)
+                        if okSafe then
+                            seenPath[p] = true
+                            candidates[#candidates + 1] = { btn = d, path = p, label = lbl ~= "" and lbl or d.Name, matched = why }
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if #candidates == 0 then
+        logMsg("WARN", "Safe UI Probe: khong co nut phu an toan nao dang hien thi.")
+        return { schema = "RUM_SAFE_UI_PROBE_V1", status = "NO_CANDIDATES", probed = 0, total = 0 }
+    end
+
+    local probed, firedDetails = 0, {}
+    for idx, c in ipairs(candidates) do
+        if AP.closed or FUZZ.emergencyStop then break end
+        if progressCb then pcall(progressCb, ("UI Probe %d/%d: %s"):format(idx, #candidates, c.label:sub(1, 16))) end
+        local beforeOut = SPY.stats.outCalls
+        STATE.lastAction = { clock = os.clock(), kind = "autoProbeClick", path = c.path, label = c.label }
+        if REC.active then REC.push("buttonClick", c.path, { label = c.label, via = "safeAutoProbe" }) end
+        local firedVia = "none"
+        if hasFireSig then
+            local ok1 = pcall(firesignal, c.btn.Activated)
+            if ok1 then firedVia = "firesignal:Activated"
+            else
+                local ok2 = pcall(firesignal, c.btn.MouseButton1Click)
+                if ok2 then firedVia = "firesignal:MouseButton1Click" end
+            end
+        elseif hasGetConn then
+            for _, sigName in ipairs({ "Activated", "MouseButton1Click" }) do
+                local okC, conns = pcall(getconnections, c.btn[sigName])
+                if okC and type(conns) == "table" and #conns > 0 then
+                    for _, cn in ipairs(conns) do
+                        if type(cn.Fire) == "function" then pcall(function() cn:Fire() end)
+                        elseif type(cn.Function) == "function" then pcall(cn.Function) end
+                    end
+                    firedVia = "getconnections:" .. sigName
+                    break
+                end
+            end
+        end
+        probed = probed + 1
+        task.wait(delaySec)
+        firedDetails[#firedDetails + 1] = {
+            path = c.path, label = c.label, matched = c.matched,
+            firedVia = firedVia, remotesTriggered = math.max(0, SPY.stats.outCalls - beforeOut),
+        }
+    end
+    local rep = {
+        schema = "RUM_SAFE_UI_PROBE_V1", probedAtUtc = U.utc(),
+        status = (FUZZ.emergencyStop and "STOPPED" or "COMPLETED"),
+        probedCount = probed, totalCandidates = #candidates,
+        results = firedDetails,
+    }
+    UI_MAP.lastProbeReport = rep
+    logMsg("INFO", ("Safe UI Probe xong: %d/%d nut phu an toan."):format(probed, #candidates))
+    return rep
+end
+
 -- =====================================================================
 -- 10B. EVIDENCE GRAPH (F4) + MULTI-SESSION MERGE (F6) + EXPORT VALIDATOR (F11)
 --      + DEEP MAIN vs SIDE GAMEPLAY ANALYZER (F3 + F5 + 23_GAMEPLAY_ANALYSIS.json)
 -- =====================================================================
 function AP.buildEvidenceGraph()
-    local nodes, edges, verifiedChains = {}, {}, {}
-    local uiIdx, remIdx, stIdx = 0, 0, 0
+    local nodes, edges, verifiedChains, unverifiedInteractionChains = {}, {}, {}, {}
+    local uiIdx, srcIdx, remIdx, stIdx, outIdx = 0, 0, 0, 0, 0
     local startIdx = math.max(1, #SPY.logs - 249)
     for i = startIdx, #SPY.logs do
         local e = SPY.logs[i]
-        if e and (e.trigger or e.stateDiff) then
+        local hasPushResp = (type(e and e.serverPushResponses) == "table" and #e.serverPushResponses > 0)
+        local hasAnySignal = e and (e.trigger ~= nil or e.caller ~= nil or e.stateDiff ~= nil or e.returnLuau ~= nil or e.hadRewardNotice or e.failureReason ~= nil or hasPushResp)
+        if hasAnySignal then
             remIdx = remIdx + 1
             local remId = "rem_" .. remIdx
-            nodes[#nodes + 1] = { id = remId, type = "remote_call", remote = e.remote, method = e.method, subCommand = e.subCommand, args = e.argsLuau, evidenceTier = e.evidenceTier }
+            nodes[#nodes + 1] = {
+                id = remId, type = "remote_call", eventId = e.eventId, seq = e.seq,
+                remote = e.remote, method = e.method, subCommand = e.subCommand,
+                args = e.argsLuau, outcome = e.outcome, evidenceTier = e.evidenceTier,
+            }
             local chain, minConf = {}, 1.0
             if e.trigger and e.trigger.path then
                 uiIdx = uiIdx + 1
@@ -5171,11 +5608,23 @@ function AP.buildEvidenceGraph()
                 edges[#edges + 1] = { from = uiId, to = remId, confidence = confUi, method = "time_proximity_2s" }
                 chain[#chain + 1] = uiId
                 minConf = math.min(minConf, confUi)
+            elseif type(e.caller) == "string" and #e.caller > 0 then
+                srcIdx = srcIdx + 1
+                local srcId = "src_" .. srcIdx
+                nodes[#nodes + 1] = { id = srcId, type = "client_script", path = e.caller }
+                edges[#edges + 1] = { from = srcId, to = remId, confidence = 0.95, method = "getcallingscript" }
+                chain[#chain + 1] = srcId
+                minConf = math.min(minConf, 0.95)
             end
             chain[#chain + 1] = remId
-            if type(e.stateDiff) == "table" then
+
+            local linkedOutcome = false
+            if type(e.stateDiff) == "table" and next(e.stateDiff) ~= nil then
                 local confSt = (e.evidenceTier == "VERIFIED") and 0.92 or 0.65
+                local addedDiffs = 0
                 for sk, dv in pairs(e.stateDiff) do
+                    addedDiffs = addedDiffs + 1
+                    if addedDiffs > 6 then break end
                     stIdx = stIdx + 1
                     local stId = "state_" .. stIdx
                     nodes[#nodes + 1] = { id = stId, type = "state_change", key = sk, before = dv.before, after = dv.after }
@@ -5183,18 +5632,64 @@ function AP.buildEvidenceGraph()
                     local thisChain = {}
                     for _, c in ipairs(chain) do thisChain[#thisChain + 1] = c end
                     thisChain[#thisChain + 1] = stId
+                    linkedOutcome = true
                     if e.evidenceTier == "VERIFIED" and #thisChain >= 2 then
-                        verifiedChains[#verifiedChains + 1] = { nodes = thisChain, confidence = U.round(math.min(minConf, confSt), 2), remote = e.remote, stateKey = sk }
+                        verifiedChains[#verifiedChains + 1] = { nodes = thisChain, confidence = U.round(math.min(minConf, confSt), 2), remote = e.remote, stateKey = sk, proofType = "VERIFIED_STATE_DIFF" }
                     end
-                    break
                 end
+            end
+            if type(e.returnLuau) == "string" and #e.returnLuau > 0 and e.returnLuau ~= "{}" then
+                outIdx = outIdx + 1
+                local retId = "ret_" .. outIdx
+                nodes[#nodes + 1] = { id = retId, type = "invoke_return", value = e.returnLuau:sub(1, 140), invokeMs = e.invokeMs }
+                edges[#edges + 1] = { from = remId, to = retId, confidence = 0.96, method = "invoke_return_direct" }
+                local thisChain = {}
+                for _, c in ipairs(chain) do thisChain[#thisChain + 1] = c end
+                thisChain[#thisChain + 1] = retId
+                linkedOutcome = true
+                if e.outcome ~= "error_exception" then
+                    verifiedChains[#verifiedChains + 1] = { nodes = thisChain, confidence = U.round(math.min(minConf, 0.96), 2), remote = e.remote, proofType = "VERIFIED_INVOKE_RETURN" }
+                end
+            end
+            if type(e.failureReason) == "string" and #e.failureReason > 0 then
+                outIdx = outIdx + 1
+                local fId = "fail_" .. outIdx
+                nodes[#nodes + 1] = { id = fId, type = "failure_signal", reason = e.failureReason }
+                edges[#edges + 1] = { from = remId, to = fId, confidence = 0.85, method = "failure_notice_0.65s" }
+                linkedOutcome = true
+            elseif e.hadRewardNotice and type(e.rewardNotice) == "string" then
+                outIdx = outIdx + 1
+                local rwId = "rew_" .. outIdx
+                nodes[#nodes + 1] = { id = rwId, type = "reward_notice", text = e.rewardNotice }
+                edges[#edges + 1] = { from = remId, to = rwId, confidence = 0.75, method = "reward_notice_0.65s" }
+                linkedOutcome = true
+            end
+            if hasPushResp then
+                for pi = 1, math.min(#e.serverPushResponses, 2) do
+                    local pr = e.serverPushResponses[pi]
+                    if type(pr) == "table" then
+                        outIdx = outIdx + 1
+                        local spId = "push_" .. outIdx
+                        nodes[#nodes + 1] = { id = spId, type = "server_push_ack", remote = pr.remote, subCommand = pr.subCommand, args = pr.argsLuau }
+                        edges[#edges + 1] = { from = remId, to = spId, confidence = 0.72, method = "server_push_0.65s" }
+                        linkedOutcome = true
+                    end
+                end
+            end
+            if not linkedOutcome and #chain >= 2 then
+                -- Evidence Validation rule: NEVER equate interaction/trigger with verified success!
+                unverifiedInteractionChains[#unverifiedInteractionChains + 1] = { nodes = chain, remote = e.remote, note = "INTERACTION_ONLY_NO_VERIFIED_OUTCOME" }
             end
         end
     end
     return {
-        schema = "RUM_EVIDENCE_GRAPH_V1", capturedAtUtc = U.utc(),
-        nodesCount = #nodes, edgesCount = #edges, verifiedChainsCount = #verifiedChains,
-        nodes = nodes, edges = edges, verifiedChains = verifiedChains,
+        schema = "RUM_EVIDENCE_GRAPH_V2", capturedAtUtc = U.utc(),
+        nodesCount = #nodes, edgesCount = #edges,
+        verifiedChainsCount = #verifiedChains,
+        unverifiedInteractionChainsCount = #unverifiedInteractionChains,
+        nodes = nodes, edges = edges,
+        verifiedChains = verifiedChains,
+        unverifiedInteractionChains = unverifiedInteractionChains,
     }
 end
 
@@ -5492,6 +5987,7 @@ function AP.validateExport(opts)
     expectedNorm["28_FUNCTION_EVIDENCE_GAPS.json"] = true
     expectedNorm["29_CROSS_REPORT_CHECK.json"] = true
     expectedNorm["30_ENCODING_FIDELITY_AUDIT.json"] = true
+    expectedNorm["31_CORE_QUALITY_AUDIT.json"] = true
     expectedNorm["01b_REMOTES_RAW.jsonl"] = true
 
     local spyDocReadback, jsonlReadback = nil, nil
@@ -5573,7 +6069,7 @@ function AP.validateExport(opts)
         if okL and type(diskFiles) == "table" then
             for _, df in ipairs(diskFiles) do
                 local bn = normName(df)
-                if not expectedNorm[bn] then report.orphanFiles[#report.orphanFiles + 1] = bn end
+                if not expectedNorm[bn] and bn:sub(-4):lower() ~= ".zip" then report.orphanFiles[#report.orphanFiles + 1] = bn end
             end
         else report.orphanCheckSkipped = true end
     else report.orphanCheckSkipped = true end
@@ -6413,8 +6909,11 @@ function AP.buildUnifiedSummaryTable(ctx)
         },
         {
             pillar = "Fuzz", status = fuzzStatus,
-            keyMetrics = ("Cases=%d | OK=%d Fail=%d Err=%d TO=%d Unconf=%d | StoppedRem=%d"):format(
-                fuzzMetrics.casesRun, fuzzMetrics.confirmedSuccess, fuzzMetrics.confirmedFailure, fuzzMetrics.errorException, fuzzMetrics.timeout, fuzzMetrics.unconfirmedNoSignal, fuzzMetrics.remotesStopped),
+            executionHealth = (fuzzMetrics.casesRun == 0) and "NOT_RUN" or ((fuzzMetrics.remotesStopped > 0 or fuzzMetrics.errorException > 0) and "STOPPED_OR_ERR" or "EXECUTION_CLEAN"),
+            outcomeStatus = fuzzStatus,
+            keyMetrics = ("Confirmed=%d/%d (OK=%d, Fail=%d) | Unconf=%d/%d | Err=%d TO=%d | StoppedRem=%d"):format(
+                fuzzConfirmed, fuzzMetrics.casesRun, fuzzMetrics.confirmedSuccess, fuzzMetrics.confirmedFailure,
+                fuzzUnconf, fuzzMetrics.casesRun, fuzzMetrics.errorException, fuzzMetrics.timeout, fuzzMetrics.remotesStopped),
             issues = fuzzIssues,
             nextAction = fuzzAction,
         },
@@ -6456,15 +6955,266 @@ function AP.buildUnifiedSummaryTable(ctx)
     return doc
 end
 
+local SEMANTIC = {}
+AP.Semantic = SEMANTIC
+
+function SEMANTIC.classifyStateKey(k)
+    local l = tostring(k or ""):lower()
+    if l == "player.pos" or l == "tools.list" or l == "humanoid.maxhealth" or l == "humanoid.walkspeed" then return "character_meta" end
+    if l:find("_len", 1, true) or l:find("_sig", 1, true) then
+        if l:find("equip", 1, true) or l:find("pet", 1, true) or l:find("weapon", 1, true) or l:find("loadout", 1, true) then return "equipment" end
+        return "inventory"
+    end
+    if l:find("coin", 1, true) or l:find("cash", 1, true) or l:find("money", 1, true) or l:find("gem", 1, true) or l:find("gold", 1, true) or l:find("diamond", 1, true) or l:find("currency", 1, true) or l:find("token", 1, true) then return "currency" end
+    if l:find("level", 1, true) or l:find("xp", 1, true) or l:find("exp", 1, true) or l:find("rebirth", 1, true) or l:find("power", 1, true) or l:find("strength", 1, true) or l:find("stage", 1, true) or l:find("world", 1, true) or l:find("win", 1, true) then return "progression" end
+    if l:find("equip", 1, true) or l:find("pet", 1, true) or l:find("weapon", 1, true) or l:find("bow", 1, true) or l:find("sword", 1, true) or l:find("loadout", 1, true) then return "equipment" end
+    if l:find("inv", 1, true) or l:find("bag", 1, true) or l:find("item", 1, true) or l:find("tool", 1, true) then return "inventory" end
+    if l:find("cool", 1, true) or l:find("timer", 1, true) or l:find("claim", 1, true) or l:find("daily", 1, true) or l:find("streak", 1, true) then return "cooldown_or_claim" end
+    if l:find("humanoid.", 1, true) then return "character_meta" end
+    return "other"
+end
+
+function SEMANTIC.classifyOutcomeRecord(e)
+    if type(e) ~= "table" then return "UNVERIFIED", "invalid_record" end
+    if e.outcome == "failure_message" or e.outcome == "error_exception" then
+        return "CONFIRMED_FAILURE", (e.failureReason and "failure_notice_or_exception") or "failure_outcome"
+    end
+    local hasDiff = (type(e.stateDiff) == "table" and next(e.stateDiff) ~= nil)
+    if e.evidenceTier == "VERIFIED" and (hasDiff or e.hadActualRewardGain) then
+        return "VERIFIED_SUCCESS", "isolated_state_diff"
+    end
+    if e.method == "InvokeServer" and type(e.returnLuau) == "string" and (e.returnLuau:sub(1, 5) == "{true" or e.returnLuau:find("success = true", 1, true) or e.returnLuau:find("ok = true", 1, true)) then
+        return "VERIFIED_SUCCESS", "invoke_return_true"
+    end
+    if e.evidenceTier == "CORRELATION" and hasDiff then
+        return "UNVERIFIED", "correlated_overlap_window"
+    end
+    if e.hadRewardNotice then
+        return "UNVERIFIED", "reward_notice_without_verified_diff"
+    end
+    return "UNVERIFIED", "interaction_only_no_proof"
+end
+
+function SEMANTIC.classifyActionIntent(remoteName, subCmd)
+    local l = (tostring(remoteName or "") .. " " .. tostring(subCmd or "")):lower()
+    if l:find("buy", 1, true) or l:find("purchase", 1, true) or l:find("upgrade", 1, true) or l:find("shop", 1, true) then return "economy_spend" end
+    if l:find("sell", 1, true) or l:find("deposit", 1, true) or l:find("convert", 1, true) then return "economy_convert" end
+    if l:find("claim", 1, true) or l:find("reward", 1, true) or l:find("daily", 1, true) or l:find("gift", 1, true) or l:find("spin", 1, true) then return "reward_claim" end
+    if l:find("equip", 1, true) or l:find("unequip", 1, true) or l:find("loadout", 1, true) then return "equipment_change" end
+    if l:find("hit", 1, true) or l:find("attack", 1, true) or l:find("farm", 1, true) or l:find("shoot", 1, true) or l:find("mine", 1, true) or l:find("train", 1, true) or l:find("swing", 1, true) then return "combat_or_farm" end
+    if l:find("rebirth", 1, true) or l:find("prestige", 1, true) or l:find("unlock", 1, true) then return "progression_gate" end
+    if l:find("hatch", 1, true) or l:find("egg", 1, true) or l:find("pet", 1, true) or l:find("fuse", 1, true) then return "pet_gacha" end
+    return "general_action"
+end
+
+function AP.buildAggregationReport(remotesSummary, logs)
+    local rawLogs = logs or SPY.logs
+    local dedupMap, uniqueSignatures, duplicateCount = {}, 0, 0
+    for _, e in ipairs(rawLogs) do
+        if type(e) == "table" then
+            local sig = tostring(e.remote or "") .. "|" .. tostring(e.method or "") .. "|" .. tostring(e.argsLuau or "{}") .. "|" .. tostring(e.outcome or "")
+            if dedupMap[sig] then
+                dedupMap[sig].count = dedupMap[sig].count + 1
+                duplicateCount = duplicateCount + 1
+            else
+                uniqueSignatures = uniqueSignatures + 1
+                dedupMap[sig] = { remote = e.remote, method = e.method, subCommand = e.subCommand, outcome = e.outcome, count = 1 }
+            end
+        end
+    end
+    local topGroups = {}
+    for _, g in pairs(dedupMap) do topGroups[#topGroups + 1] = g end
+    table.sort(topGroups, function(a, b) return a.count > b.count end)
+    while #topGroups > 20 do topGroups[#topGroups] = nil end
+    local rawCount = #rawLogs
+    local dedupRatioPct = (rawCount > 0) and U.round((duplicateCount / rawCount) * 100, 1) or 0
+    return {
+        schema = "RUM_AGGREGATION_LAYER_V1",
+        rawRecords = rawCount,
+        uniqueSignatures = uniqueSignatures,
+        duplicateRecordsCollapsed = duplicateCount,
+        coalescedAtCapture = SPY.stats.coalesced,
+        dedupRatioPct = dedupRatioPct,
+        uniqueRemotes = #(remotesSummary or {}),
+        topDeduplicatedGroups = topGroups,
+    }
+end
+
+function AP.runDependencyHealthCheck(validationReport)
+    local required = {
+        { name = "Util.jenc", ok = type(U and U.jenc) == "function" },
+        { name = "Storage.writeVerified", ok = type(FS and FS.writeVerified) == "function" },
+        { name = "Serializer.argsToLuau", ok = type(SER and SER.argsToLuau) == "function" },
+        { name = "State.snapshot", ok = type(STATE and STATE.snapshot) == "function" },
+        { name = "Fuzz.learnPreconditions", ok = type(FUZZ and FUZZ.learnPreconditions) == "function" },
+        { name = "Trackers.captureMultiSourceInventory", ok = type(TRACK and TRACK.captureMultiSourceInventory) == "function" },
+        { name = "GameplayAnalyzer.analyze", ok = type(GPA and GPA.analyze) == "function" },
+        { name = "TraceAudit.reconcileWithReadback", ok = type(TRACE and TRACE.reconcileWithReadback) == "function" },
+        { name = "Zip.build", ok = type(ZIP and ZIP.build) == "function" },
+    }
+    local missing = {}
+    for _, dep in ipairs(required) do
+        if not dep.ok then missing[#missing + 1] = dep.name end
+    end
+    return {
+        weight = 8,
+        status = (#missing == 0 and SPY.stats.errors == 0) and "HEALTHY" or "DEGRADED",
+        checkedCount = #required,
+        missingDependencies = missing,
+        spyErrors = SPY.stats.errors,
+        validatorVerdict = validationReport and validationReport.verdict or "PENDING",
+        encodingSanitizedCount = #AP.encodingAudit,
+    }
+end
+
+function AP.buildCoreQualityAudit(remotesSummary, gameplayAnalysis, evidenceGraph, validationReport, crossCheck, missingDataReport)
+    -- 1. Record Quality (10/10): per-record field QA & quarantine list
+    local totalRecs, completeRecs, withPreState, withOutcome, withOrigin = 0, 0, 0, 0, 0
+    local incompleteSample = {}
+    -- 2. Outcome Verification (10/10): strict 3-way split (VERIFIED_SUCCESS / CONFIRMED_FAILURE / UNVERIFIED)
+    local outVerifiedSucc, outConfirmedFail, outCorrelated, outUnverifiedInteraction = 0, 0, 0, 0
+    local outcomeProofBreakdown = {}
+    -- 3. State Consistency (10/10): per-diff anomalies + cross-turn state continuity check
+    local diffEntriesChecked, consistencyAnomalies = 0, {}
+    local lastAfterByKey = {}
+
+    for _, e in ipairs(SPY.logs) do
+        if type(e) == "table" then
+            totalRecs = totalRecs + 1
+            local hasId = (type(e.eventId) == "string" and tonumber(e.seq) ~= nil)
+            local hasArgs = (type(e.argsLuau) == "string")
+            local hasPre = (type(e.preState) == "table")
+            local hasOut = (e.outcome ~= nil and e.outcome ~= "unobserved")
+            local hasOrig = (e.trigger ~= nil or (type(e.caller) == "string" and #e.caller > 0))
+            if hasPre then withPreState = withPreState + 1 end
+            if hasOut then withOutcome = withOutcome + 1 end
+            if hasOrig then withOrigin = withOrigin + 1 end
+            if hasId and hasArgs and hasPre and hasOut then
+                completeRecs = completeRecs + 1
+            elseif #incompleteSample < 12 then
+                local miss = {}
+                if not hasId then miss[#miss + 1] = "eventId_or_seq" end
+                if not hasArgs then miss[#miss + 1] = "argsLuau" end
+                if not hasPre then miss[#miss + 1] = "preState" end
+                if not hasOut then miss[#miss + 1] = "outcome" end
+                incompleteSample[#incompleteSample + 1] = { eventId = e.eventId, remote = e.remote, missingFields = miss }
+            end
+
+            local oClass, oBasis = SEMANTIC.classifyOutcomeRecord(e)
+            outcomeProofBreakdown[oBasis] = (outcomeProofBreakdown[oBasis] or 0) + 1
+            if oClass == "VERIFIED_SUCCESS" then outVerifiedSucc = outVerifiedSucc + 1
+            elseif oClass == "CONFIRMED_FAILURE" then outConfirmedFail = outConfirmedFail + 1
+            elseif oBasis == "correlated_overlap_window" then outCorrelated = outCorrelated + 1
+            else outUnverifiedInteraction = outUnverifiedInteraction + 1 end
+
+            if type(e.stateDiff) == "table" then
+                for sk, dv in pairs(e.stateDiff) do
+                    diffEntriesChecked = diffEntriesChecked + 1
+                    if type(dv) == "table" then
+                        if dv.before == dv.after then
+                            consistencyAnomalies[#consistencyAnomalies + 1] = { eventId = e.eventId, key = sk, issue = "noop_diff_before_equals_after" }
+                        elseif type(dv.after) == "number" and (dv.after ~= dv.after or dv.after == math.huge or dv.after == -math.huge) then
+                            consistencyAnomalies[#consistencyAnomalies + 1] = { eventId = e.eventId, key = sk, issue = "non_finite_after_value" }
+                        elseif type(dv.after) == "number" and dv.after < 0 and SEMANTIC.classifyStateKey(sk) == "currency" then
+                            consistencyAnomalies[#consistencyAnomalies + 1] = { eventId = e.eventId, key = sk, issue = "negative_currency_after", after = dv.after }
+                        end
+                        if lastAfterByKey[sk] ~= nil and type(dv.before) == "number" and type(lastAfterByKey[sk].val) == "number"
+                            and type(e.t) == "number" and (e.t - lastAfterByKey[sk].t) <= 0.5 and dv.before ~= lastAfterByKey[sk].val then
+                            consistencyAnomalies[#consistencyAnomalies + 1] = {
+                                eventId = e.eventId, key = sk, issue = "rapid_state_discontinuity",
+                                prevAfter = lastAfterByKey[sk].val, curBefore = dv.before,
+                            }
+                        end
+                        if dv.after ~= nil then lastAfterByKey[sk] = { val = dv.after, t = tonumber(e.t) or 0 } end
+                    end
+                end
+            end
+        end
+    end
+
+    -- 4. Evidence Validation (10/10): strict overclaim detector (blocks conclusions exceeding evidence)
+    local eg = evidenceGraph or AP.buildEvidenceGraph()
+    local overclaimViolations = {}
+    for _, ra in ipairs((gameplayAnalysis and gameplayAnalysis.remoteGameplayMap) or {}) do
+        if ra.readinessForAuto == "READY_AUTO" and not ra.hasVerifiedPositive then
+            overclaimViolations[#overclaimViolations + 1] = { remote = ra.remote, claimed = "READY_AUTO", issue = "missing_verified_positive_outcome" }
+        end
+        if ra.readinessForAuto == "READY_AUTO" and ra.downgradedByTrace then
+            overclaimViolations[#overclaimViolations + 1] = { remote = ra.remote, claimed = "READY_AUTO", issue = "downgraded_by_trace_loss" }
+        end
+    end
+
+    -- 5. Missing Data Intelligence (9/10): classify TRUE_MISSING_REQUIRED vs OPTIONAL_BY_MECHANISM vs NOT_APPLICABLE_META
+    local pillarMissing = { ActionLogic = 0, InputSchema = 0, Preconditions = 0, StateData = 0, Outcome = 0 }
+    local completeRemotes = 0
+    local gaMap = {}
+    for _, ra in ipairs((gameplayAnalysis and gameplayAnalysis.remoteGameplayMap) or {}) do gaMap[ra.remote] = ra end
+    for _, r in ipairs(remotesSummary or {}) do
+        local ra = gaMap[r.remote]
+        local cc = (ra and ra.coreContract) or AP.evaluateCoreReadinessContract(r, SPY.logs)
+        if cc.coreComplete then completeRemotes = completeRemotes + 1 end
+        for _, mp in ipairs(cc.missingCorePillars or {}) do
+            if pillarMissing[mp] ~= nil then pillarMissing[mp] = pillarMissing[mp] + 1 end
+        end
+    end
+    local trueMissingTotal = pillarMissing.ActionLogic + pillarMissing.InputSchema + pillarMissing.Preconditions + pillarMissing.StateData + pillarMissing.Outcome
+
+    -- 6. Cross Report Validation (9/10)
+    local crIssues = (crossCheck and crossCheck.issueCount) or 0
+    local crStatus = (crossCheck and crossCheck.status) or "NOT_RUN"
+
+    -- 7. Semantic Layer (7/10)
+    local semStateDist, semIntentDist = {}, {}
+    for k in pairs(STATE.snapshot()) do
+        local cat = SEMANTIC.classifyStateKey(k)
+        semStateDist[cat] = (semStateDist[cat] or 0) + 1
+    end
+    for _, r in ipairs(remotesSummary or {}) do
+        local intent = SEMANTIC.classifyActionIntent(r.name or r.remote, nil)
+        semIntentDist[intent] = (semIntentDist[intent] or 0) + 1
+    end
+
+    -- 8. Aggregation Layer (6/10)
+    local aggRep = AP.buildAggregationReport(remotesSummary, SPY.logs)
+
+    local recPct = (totalRecs > 0) and U.round((completeRecs / totalRecs) * 100, 1) or 0
+    local outPct = (totalRecs > 0) and U.round(((outVerifiedSucc + outConfirmedFail) / totalRecs) * 100, 1) or 0
+    local stPct = (diffEntriesChecked > 0) and U.round((math.max(0, diffEntriesChecked - #consistencyAnomalies) / diffEntriesChecked) * 100, 1) or 100
+    local evPct = (#overclaimViolations == 0) and 100 or math.max(0, 100 - #overclaimViolations * 20)
+    local compPct = (#(remotesSummary or {}) > 0) and U.round((completeRemotes / #remotesSummary) * 100, 1) or 0
+
+    return {
+        schema = "RUM_CORE_QUALITY_AUDIT_V3_9",
+        generatedAtUtc = U.utc(),
+        cores = {
+            recordQuality = { weight = 10, scorePct = recPct, totalRecords = totalRecs, completeRecords = completeRecs, withPreState = withPreState, withOutcome = withOutcome, withOrigin = withOrigin, incompleteSample = incompleteSample },
+            outcomeVerification = { weight = 10, scorePct = outPct, verifiedSuccess = outVerifiedSucc, confirmedFailure = outConfirmedFail, correlatedOnly = outCorrelated, unverifiedInteractionOnly = outUnverifiedInteraction, proofBreakdown = outcomeProofBreakdown },
+            stateConsistency = { weight = 10, scorePct = stPct, diffEntriesChecked = diffEntriesChecked, anomalyCount = #consistencyAnomalies, anomalies = consistencyAnomalies },
+            evidenceValidation = { weight = 10, scorePct = evPct, overclaimViolationCount = #overclaimViolations, overclaimViolations = overclaimViolations, falseReadyAutoCount = #overclaimViolations, verifiedChainsCount = eg.verifiedChainsCount or 0, unverifiedInteractionChainsCount = eg.unverifiedInteractionChainsCount or 0, ruleEnforced = "NEVER_EQUATE_INTERACTION_WITH_SUCCESS" },
+            missingDataIntelligence = { weight = 9, completenessPct = compPct, totalRemotes = #(remotesSummary or {}), completeCoreRemotes = completeRemotes, trueMissingRequiredTotal = trueMissingTotal, missingByPillar = pillarMissing, missingReportSummary = missingDataReport and missingDataReport.classificationSummary or nil },
+            crossReportValidation = { weight = 9, status = crStatus, issueCount = crIssues, issues = crossCheck and crossCheck.issues or {} },
+            dependencyManagement = AP.runDependencyHealthCheck(validationReport),
+            semanticLayer = { weight = 7, stateKeyCategories = semStateDist, remoteActionIntents = semIntentDist },
+            aggregationLayer = { weight = 6, rawRecords = aggRep.rawRecords, uniqueSignatures = aggRep.uniqueSignatures, duplicateRecordsCollapsed = aggRep.duplicateRecordsCollapsed, dedupRatioPct = aggRep.dedupRatioPct, coalescedAtCapture = aggRep.coalescedAtCapture, uniqueRemotes = aggRep.uniqueRemotes },
+        },
+        aggregationDetail = aggRep,
+    }
+end
+
 function AP.computeMissingData(remotesSummary, featureCoverage)
-    local noSub, noRet, noUiCb, lowFeat, unlinkedStates, linkedStateKeys = {}, {}, {}, {}, {}, {}
+    local noSub, noRet, noUiCb, lowFeat, unlinkedStates, unlinkedActionable, unlinkedMeta, linkedStateKeys = {}, {}, {}, {}, {}, {}, {}, {}
     for _, r in ipairs(remotesSummary or {}) do
         if (r.callsOut or 0) > 0 and U.count(r.subCommands) == 0 then noSub[#noSub + 1] = r.remote end
         if r.className == "RemoteFunction" and (r.callsOut or 0) > 0 and (r.returnsCaptured or 0) == 0 then noRet[#noRet + 1] = r.remote end
         for sk in pairs(r.stateDiffKeys or {}) do linkedStateKeys[sk] = true end
     end
     for k in pairs(STATE.snapshot()) do
-        if k ~= "Player.Pos" and k ~= "Tools.list" and not linkedStateKeys[k] then unlinkedStates[#unlinkedStates + 1] = k end
+        if k ~= "Player.Pos" and k ~= "Tools.list" and not linkedStateKeys[k] then
+            unlinkedStates[#unlinkedStates + 1] = k
+            local cat = SEMANTIC.classifyStateKey(k)
+            if cat == "character_meta" then unlinkedMeta[#unlinkedMeta + 1] = k
+            else unlinkedActionable[#unlinkedActionable + 1] = k .. " [" .. cat .. "]" end
+        end
     end
     if UI_MAP.lastReport then
         for _, b in ipairs(UI_MAP.lastReport.buttons or {}) do
@@ -6483,12 +7233,17 @@ function AP.computeMissingData(remotesSummary, featureCoverage)
     local function head(arr, n) local o = {}; for i = 1, math.min(#arr, n) do o[i] = arr[i] end; return o end
     return {
         schema = "RUM_MISSING_DATA_V1", capturedAtUtc = U.utc(),
+        classificationSummary = {
+            TRUE_MISSING_REQUIRED = #noRet + #lowFeat + #unlinkedActionable,
+            OPTIONAL_BY_MECHANISM = #noSub + #noUiCb,
+            NOT_APPLICABLE_META = #unlinkedMeta,
+        },
         missingCategories = {
-            { category = "remote_no_subcmd", count = #noSub, examples = head(noSub, 10) },
-            { category = "remote_no_return", count = #noRet, examples = head(noRet, 10) },
-            { category = "state_key_unlinked", count = #unlinkedStates, examples = head(unlinkedStates, 10) },
-            { category = "ui_button_no_callback", count = #noUiCb, examples = head(noUiCb, 10) },
-            { category = "feature_low_evidence", count = #lowFeat, features = lowFeat },
+            { category = "remote_no_return", severity = "TRUE_MISSING_REQUIRED", count = #noRet, examples = head(noRet, 10) },
+            { category = "feature_low_evidence", severity = "TRUE_MISSING_REQUIRED", count = #lowFeat, features = lowFeat },
+            { category = "state_key_unlinked", severity = "SPLIT_BY_SEMANTIC", count = #unlinkedStates, actionableGameplayCount = #unlinkedActionable, nonActionableMetaCount = #unlinkedMeta, examples = head(unlinkedActionable, 12) },
+            { category = "remote_no_subcmd", severity = "OPTIONAL_BY_MECHANISM", count = #noSub, examples = head(noSub, 10) },
+            { category = "ui_button_no_callback", severity = "OPTIONAL_BY_MECHANISM", count = #noUiCb, examples = head(noUiCb, 10) },
         },
         recommendations = recs,
     }
@@ -6512,6 +7267,146 @@ do
         local n = #arr
         if n == 0 then return nil end
         return arr[math.max(1, math.min(n, math.ceil((pct / 100) * n)))]
+    end
+
+    -- 0) V3.9 Hardened Static Input Schema (depth-aware arg splitter) & Local-Window Precondition Miners
+    local function splitTopLevelArgs(argBody)
+        local out, cur, depthP, depthB, inQ = {}, {}, 0, 0, nil
+        local i, n = 1, #argBody
+        while i <= n do
+            local ch = argBody:sub(i, i)
+            if inQ then
+                cur[#cur + 1] = ch
+                if ch == "\\" and i < n then
+                    i = i + 1; cur[#cur + 1] = argBody:sub(i, i)
+                elseif ch == inQ then
+                    inQ = nil
+                end
+            else
+                if ch == '"' or ch == "'" then
+                    inQ = ch; cur[#cur + 1] = ch
+                elseif ch == "(" then depthP = depthP + 1; cur[#cur + 1] = ch
+                elseif ch == ")" then depthP = math.max(0, depthP - 1); cur[#cur + 1] = ch
+                elseif ch == "{" then depthB = depthB + 1; cur[#cur + 1] = ch
+                elseif ch == "}" then depthB = math.max(0, depthB - 1); cur[#cur + 1] = ch
+                elseif ch == "," and depthP == 0 and depthB == 0 then
+                    out[#out + 1] = table.concat(cur); cur = {}
+                else
+                    cur[#cur + 1] = ch
+                end
+            end
+            i = i + 1
+        end
+        if #cur > 0 then out[#out + 1] = table.concat(cur) end
+        return out
+    end
+
+    local function extractBalancedCallArgs(txt, openParenPos)
+        local depth, inQ, i, n = 1, nil, openParenPos + 1, #txt
+        local limit = math.min(n, openParenPos + 400)
+        while i <= limit do
+            local ch = txt:sub(i, i)
+            if inQ then
+                if ch == "\\" and i < limit then i = i + 1
+                elseif ch == inQ then inQ = nil end
+            else
+                if ch == '"' or ch == "'" then inQ = ch
+                elseif ch == "(" then depth = depth + 1
+                elseif ch == ")" then
+                    depth = depth - 1
+                    if depth == 0 then return txt:sub(openParenPos + 1, i - 1) end
+                end
+            end
+            i = i + 1
+        end
+        return nil
+    end
+
+    function Miners.mineStaticInputSchemas(codeMap)
+        local map = codeMap or SRC.codeMap or {}
+        local byVar = {}
+        local function classifyArgExpr(expr)
+            local tr = expr:match("^%s*(.-)%s*$") or ""
+            if #tr == 0 then return nil end
+            if tr:sub(1, 1) == '"' or tr:sub(1, 1) == "'" then return "string_literal"
+            elseif tonumber(tr) ~= nil then return "number_literal"
+            elseif tr == "true" or tr == "false" then return "boolean_literal"
+            elseif tr:sub(1, 1) == "{" then return "table_literal"
+            elseif tr == "nil" then return "nil_literal"
+            elseif tr:find("^Vector3%.new") or tr:find("^CFrame%.new") then return "spatial_ctor"
+            else return "dynamic_expr" end
+        end
+        local function scanMethod(sc, meth)
+            local txt, pos = sc.text, 1
+            while true do
+                local sIdx, eIdx, varName = txt:find("([%w_%.]+)%s*:%s*" .. meth .. "%s*%(", pos)
+                if not sIdx then break end
+                local argBody = extractBalancedCallArgs(txt, eIdx)
+                if argBody ~= nil then
+                    local key = (varName:match("([^%.]+)$") or varName):lower()
+                    local parts = {}
+                    for _, seg in ipairs(splitTopLevelArgs(argBody)) do
+                        local t = classifyArgExpr(seg)
+                        if t then parts[#parts + 1] = t end
+                    end
+                    if not byVar[key] then
+                        byVar[key] = { remoteHint = varName, method = meth, arity = #parts, argTypes = parts, source = sc.path }
+                    end
+                end
+                pos = eIdx + 1
+            end
+        end
+        for _, sc in pairs(map) do
+            if type(sc) == "table" and type(sc.text) == "string" and #sc.text > 0 then
+                scanMethod(sc, "FireServer")
+                scanMethod(sc, "InvokeServer")
+            end
+        end
+        return byVar
+    end
+
+    function Miners.mineStaticPreconditions(codeMap)
+        local map = codeMap or SRC.codeMap or {}
+        local byVar = {}
+        local function isGuardKey(lhs)
+            local ll = lhs:lower()
+            return (ll:find("coin", 1, true) or ll:find("cash", 1, true) or ll:find("money", 1, true)
+                or ll:find("gem", 1, true) or ll:find("level", 1, true) or ll:find("cost", 1, true)
+                or ll:find("price", 1, true) or ll:find("cool", 1, true) or ll:find("rebirth", 1, true)
+                or ll:find("strength", 1, true) or ll:find("power", 1, true)) ~= nil
+        end
+        for _, sc in pairs(map) do
+            if type(sc) == "table" and type(sc.text) == "string" and #sc.text > 0 then
+                local srcLines = {}
+                for ln in (sc.text .. "\n"):gmatch("([^\n]*)\n") do srcLines[#srcLines + 1] = ln end
+                for idx, ln in ipairs(srcLines) do
+                    local varName = ln:match("([%w_%.]+)%s*:%s*FireServer%s*%(") or ln:match("([%w_%.]+)%s*:%s*InvokeServer%s*%(")
+                    if varName then
+                        local key = (varName:match("([^%.]+)$") or varName):lower()
+                        if not byVar[key] then
+                            local hints, seenH = {}, {}
+                            local startLn = math.max(1, idx - 15)
+                            for w = startLn, idx do
+                                local wl = srcLines[w]
+                                for lhs, op, rhs in wl:gmatch("([%w_%.]+)%s*([<>]=?)%s*(%d+%.?%d*)") do
+                                    if isGuardKey(lhs) then
+                                        local expr = lhs .. " " .. op .. " " .. rhs
+                                        if not seenH[expr] and #hints < 4 then
+                                            seenH[expr] = true
+                                            hints[#hints + 1] = { expr = expr, lineOffset = idx - w, basis = "STATIC_LOCAL_WINDOW_GUARD" }
+                                        end
+                                    end
+                                end
+                            end
+                            if #hints > 0 then
+                                byVar[key] = { remoteHint = varName, guards = hints, source = sc.path }
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return byVar
     end
 
     -- 1) FailureMiner (from V9.15 P0.3)
@@ -6896,6 +7791,7 @@ do
                         local ed = edges[ek]
                         if not ed then ed = { sourceKind = lastAct.kind, sourcePath = lastAct.path, sourceLabel = lastAct.label, panel = path, count = 0 }; edges[ek] = ed end
                         ed.count = ed.count + 1
+                        lastAct = nil
                     end
                     if #others == 0 then p.standalone = p.standalone + 1
                     else pending[#pending + 1] = { panel = p, others = others, t = t, replaced = false } end
@@ -7068,6 +7964,8 @@ do
             chainDeps[ch.to][#chainDeps[ch.to] + 1] = { precededBy = ch.from, count = ch.count, medianGapSec = ch.medianGapSec }
         end
 
+        local staticInputs = Miners.mineStaticInputSchemas(SRC.codeMap)
+        local staticPreconds = Miners.mineStaticPreconditions(SRC.codeMap)
         local profiles = {}
         for _, r in ipairs(remotesSummary or {}) do
             if type(r) == "table" and type(r.remote) == "string" then
@@ -7076,12 +7974,18 @@ do
                 local tm = timeMap[r.remote]
                 local hm = hotMap[r.remote]
                 local mm = mechMap[r.remote]
+                local tailKey = tostring(r.name or r.remote:match("([^%.]+)$") or ""):lower()
+                local stPre = staticPreconds[tailKey]
+                local stIn = staticInputs[tailKey]
                 local preRules = (r.preconditions and type(r.preconditions.numericRules) == "table" and #r.preconditions.numericRules > 0) and r.preconditions.numericRules or nil
-                local hasPre = (preRules ~= nil) or (fm ~= nil and next(fm.requirements or {}) ~= nil)
-                local hasIn = (r.parameters and type(r.parameters.params) == "table" and #r.parameters.params > 0)
+                local hasPre = (preRules ~= nil) or (fm ~= nil and next(fm.requirements or {}) ~= nil) or (stPre ~= nil)
+                local hasZeroArgCall = ((r.callsOut or 0) > 0 and r.sampleCalls and r.sampleCalls[1] and (tonumber(r.sampleCalls[1].argsN) or 0) == 0)
+                local hasLiveIn = (r.parameters and type(r.parameters.params) == "table" and #r.parameters.params > 0) or hasZeroArgCall
+                local hasIn = hasLiveIn or (stIn ~= nil)
                 local hasDiff = (U.count(r.stateDiffKeys) > 0)
                 local hasRet = ((r.returnsCaptured or 0) > 0)
-                local hasOut = hasDiff or hasRet or ((r.eventsIn or 0) > 0)
+                local hasPushAck = ((r.serverPushLinkedCount or 0) > 0)
+                local hasOut = hasDiff or hasRet or hasPushAck or ((r.eventsIn or 0) > 0)
                 local subList = {}
                 for sc in pairs(r.subCommands or {}) do subList[#subList + 1] = sc end
                 table.sort(subList)
@@ -7098,9 +8002,9 @@ do
                     functionId = "FN_" .. tostring(r.name or "Remote") .. "_" .. tostring(#profiles + 1),
                     remote = r.remote,
                     ["01_Purpose"] = (ra and ra.domain ~= "Unclassified") and ("INFERRED_DOMAIN:" .. tostring(ra.domain)) or "UNKNOWN",
-                    ["02_Preconditions"] = hasPre and { numericThresholds = preRules, failureRequirements = fm and fm.requirements or nil } or "UNKNOWN",
-                    ["03_Input"] = hasIn and { params = r.parameters.params, replayableExact = r.parameters.replayableExact, dynamicPaths = r.parameters.dynamicPaths, sampleCall = r.sampleCalls and r.sampleCalls[1] and r.sampleCalls[1].argsLuau or nil } or "UNKNOWN",
-                    ["04_Output"] = hasOut and { stateDiffKeys = r.stateDiffKeys, sampleReturns = r.sampleReturns, incomingEvents = r.eventsIn } or "UNKNOWN",
+                    ["02_Preconditions"] = hasPre and { numericThresholds = preRules, failureRequirements = fm and fm.requirements or nil, staticSourceGuards = stPre and stPre.guards or nil, basis = (preRules or fm) and "RUNTIME_OBSERVED" or "STATIC_SOURCE_HINT_UNVERIFIED" } or "UNKNOWN",
+                    ["03_Input"] = hasIn and (hasZeroArgCall and { argsN = 0, kind = "NO_ARGS_REQUIRED", replayableExact = true, params = {} } or (hasLiveIn and { params = r.parameters.params, replayableExact = r.parameters.replayableExact, dynamicPaths = r.parameters.dynamicPaths, sampleCall = r.sampleCalls and r.sampleCalls[1] and r.sampleCalls[1].argsLuau or nil } or { kind = "STATIC_CALLSITE_SCHEMA", arity = stIn.arity, argTypes = stIn.argTypes, source = stIn.source })) or "UNKNOWN",
+                    ["04_Output"] = hasOut and { stateDiffKeys = r.stateDiffKeys, sampleReturns = r.sampleReturns, incomingEvents = r.eventsIn, serverPushLinkedCount = r.serverPushLinkedCount or 0 } or "UNKNOWN",
                     ["05_State"] = hasDiff and { stateKeysMutated = r.stateDiffKeys, economyRole = ra and ra.economyRole or "NEUTRAL", proportionalMath = mm and mm.proportionalToArg or nil } or "UNKNOWN",
                     ["06_Lifecycle"] = (tm or (mm and mm.cooldownBounds)) and { cadence = ra and ra.loopCadence or "UNKNOWN", timing = tm, cooldownBounds = mm and mm.cooldownBounds or nil, safeRatePerSec = r.safeRatePerSec } or "UNKNOWN",
                     ["07_Dependencies"] = (chainDeps[r.remote] or (U.count(r.triggers) > 0)) and { triggers = r.triggers, precededByRemotes = chainDeps[r.remote], hotspots = hm } or "UNKNOWN",
@@ -7164,21 +8068,50 @@ do
         return { schema = "RUM_FUNCTION_EVIDENCE_GAPS_V2", generatedAtUtc = U.utc(), count = #gaps, gaps = gaps }
     end
 
-    function AP.buildCrossReportChecks(remotesSummary, gameplayAnalysis, featureCoverage, knowledge12, validationReport)
-        local issues = {}
-        local function chk(id, ok, msg) if not ok then issues[#issues + 1] = { id = id, problem = msg } end end
+    function AP.buildCrossReportChecks(remotesSummary, gameplayAnalysis, featureCoverage, knowledge12, validationReport, evidenceGraph)
+        local issues, checksPassed = {}, 0
+        local function chk(id, ok, msg)
+            if ok then checksPassed = checksPassed + 1
+            else issues[#issues + 1] = { id = id, problem = msg } end
+        end
         local totalR = #(remotesSummary or {})
         local gaTotal = gameplayAnalysis and gameplayAnalysis.summary and gameplayAnalysis.summary.totalRemotesAnalyzed or -1
         local knTotal = knowledge12 and knowledge12.profilesCount or -1
         chk("REMOTES_TO_ANALYSIS", gaTotal == totalR, ("remotes=%d vs gameplayAnalysis=%d"):format(totalR, gaTotal))
         chk("REMOTES_TO_KNOWLEDGE", knTotal == totalR, ("remotes=%d vs knowledgeProfiles=%d"):format(totalR, knTotal))
-        if validationReport and validationReport.sequenceCountMismatch then
-            chk("JSONL_HOOK_COUNT_MATCH", false, "01b_REMOTES_RAW.jsonl out count does not match SPY.stats.outCalls")
+
+        -- Independent check 3: READY_AUTO remotes must never lack verified positive outcome
+        local badReady = 0
+        for _, ra in ipairs((gameplayAnalysis and gameplayAnalysis.remoteGameplayMap) or {}) do
+            if ra.readinessForAuto == "READY_AUTO" and not ra.hasVerifiedPositive then badReady = badReady + 1 end
         end
+        chk("NO_UNVERIFIED_READY_AUTO", badReady == 0, ("found %d READY_AUTO remotes without verified outcome"):format(badReady))
+
+        -- Independent check 4: FeatureCoverage VERIFIED_HIGH must match READY_AUTO
+        local badFeat = 0
+        for _, fc in pairs((featureCoverage and featureCoverage.features) or {}) do
+            if fc.outcomeConfidence == "VERIFIED_HIGH" and fc.readinessForAuto ~= "READY_AUTO" then badFeat = badFeat + 1 end
+        end
+        chk("FEATURE_CONFIDENCE_TO_READINESS", badFeat == 0, ("found %d features with VERIFIED_HIGH but not READY_AUTO"):format(badFeat))
+
+        -- Independent check 5: EvidenceGraph verifiedChains consistency with verified state diffs
+        if type(evidenceGraph) == "table" then
+            local egValid = ((evidenceGraph.nodesCount or 0) >= (evidenceGraph.verifiedChainsCount or 0))
+            chk("EVIDENCE_GRAPH_INTEGRITY", egValid, "verifiedChainsCount exceeds nodesCount")
+        end
+
+        -- Independent check 6: JSONL hook count match
+        if validationReport then
+            local seqOk = (validationReport.sequenceCountMismatch ~= true)
+            local det = validationReport.sequenceMismatchDetail and (" (" .. validationReport.sequenceMismatchDetail .. ")") or ""
+            chk("JSONL_HOOK_COUNT_MATCH", seqOk, "01b_REMOTES_RAW.jsonl out count mismatch" .. det)
+        end
+
         return {
-            schema = "RUM_CROSS_REPORT_CONSISTENCY_V2",
+            schema = "RUM_CROSS_REPORT_CONSISTENCY_V3",
             generatedAtUtc = U.utc(),
             status = (#issues == 0) and "CONSISTENT_WITH_AVAILABLE_EVIDENCE" or "INCONSISTENT",
+            checksPassed = checksPassed,
             issueCount = #issues,
             issues = issues,
             remoteCount = totalR,
@@ -7384,7 +8317,7 @@ local function buildRemoteSummaryAndStarter(customRemotesList)
 
             local entry = {
                 remote = r.remote, remoteLuauPath = r.remoteLuauPath, name = r.name, className = r.className,
-                methods = r.methods, callsOut = r.callsOut, eventsIn = r.eventsIn, returnsCaptured = r.returnsCaptured,
+                methods = r.methods, callsOut = r.callsOut, eventsIn = r.eventsIn, returnsCaptured = r.returnsCaptured, serverPushLinkedCount = r.serverPushLinkedCount or 0,
                 clientConnections = r.clientConnections, subCommands = r.subCommands,
                 parameters = schemaSummary,
                 safeRatePerSec = safeRate, recommendedMinDelaySec = recDelay,
@@ -7408,7 +8341,7 @@ local function buildRemoteSummaryAndStarter(customRemotesList)
 
     local starter = {
         "-- ============================================================",
-        "-- RUM SCANxGPT V3.4 - PRECONDITION-AWARE AUTO STARTER TEMPLATE",
+        "-- RUM AUTO PRO x SCANxGPT V3.9 HARDENED - PRECONDITION-AWARE AUTO STARTER TEMPLATE",
         "-- PlaceId : " .. tostring(AP.PLACE_ID) .. " (v" .. tostring(AP.PLACE_VERSION) .. ")",
         "-- Session : " .. AP.SESSION_ID,
         "-- Created : " .. U.utc(),
@@ -7462,7 +8395,7 @@ function AP.buildKaitunLoop(remotesSummary, actionMeta)
 
     local outLines = {
         "-- ============================================================",
-        "-- RUM SCANxGPT V3.4 - AUTO-DETECTED KAITUN LOOP (STANDALONE)",
+        "-- RUM AUTO PRO x SCANxGPT V3.9 HARDENED - AUTO-DETECTED KAITUN LOOP (STANDALONE)",
         "-- PlaceId : " .. tostring(AP.PLACE_ID) .. " (v" .. tostring(AP.PLACE_VERSION) .. ")",
         "-- Session : " .. AP.SESSION_ID,
         "-- Created : " .. U.utc(),
@@ -7727,11 +8660,13 @@ function AP.exportAll(opts)
         local frozenLogsCount = #SPY.logs
         local frozenOutCalls = SPY.stats.outCalls
         local seenOutSeq, seenOutcomeEid = {}, {}
-        local diskOutCount = 0
+        local diskOutCount, corruptSpillRepaired = 0, 0
         if #rawSnapshotText > 0 then
+            local cleanSpillLines = {}
             for line in rawSnapshotText:gmatch("[^\r\n]+") do
                 local dec = U.jdec(line)
                 if type(dec) == "table" then
+                    cleanSpillLines[#cleanSpillLines + 1] = line
                     if dec.k == "out" then
                         diskOutCount = diskOutCount + 1
                         local sq = tonumber(dec.seq)
@@ -7739,7 +8674,13 @@ function AP.exportAll(opts)
                     elseif dec.k == "outcome" and type(dec.eid) == "string" then
                         seenOutcomeEid[dec.eid] = true
                     end
+                else
+                    corruptSpillRepaired = corruptSpillRepaired + 1
                 end
+            end
+            if corruptSpillRepaired > 0 then
+                LOSS.record("spillDropped", "corrupt_spill_line_repaired", corruptSpillRepaired)
+                rawSnapshotText = (#cleanSpillLines > 0) and (table.concat(cleanSpillLines, "\n") .. "\n") or ""
             end
         end
         local backfillLines = {}
@@ -7886,7 +8827,7 @@ function AP.exportAll(opts)
 
         local expDir = FS.ensureDir()
         local instrText = table.concat({
-            "=== RUM SCANxGPT V3.4 - ZIP EXPORT INSTRUCTIONS FOR AI ===",
+            "=== RUM AUTO PRO x SCANxGPT V3.9 HARDENED - ZIP EXPORT INSTRUCTIONS FOR AI ===",
             "Thu muc xuat: " .. tostring(expDir),
             "Session     : " .. AP.SESSION_ID,
             "",
@@ -7906,7 +8847,8 @@ function AP.exportAll(opts)
         pushFile(FS.writeVerified("12_EXPORT_INSTRUCTIONS.txt", instrText, { role = "export_instructions", backend = opts.backend }))
 
         -- 14, 16..20, 22 Supporting History & Audit Reports (before Trace pass)
-        pushFile(FS.writeJson("14_EVIDENCE_GRAPH.json", AP.buildEvidenceGraph(), { role = "evidence_graph", backend = opts.backend }))
+        local evidenceGraphDoc = AP.buildEvidenceGraph()
+        pushFile(FS.writeJson("14_EVIDENCE_GRAPH.json", evidenceGraphDoc, { role = "evidence_graph", backend = opts.backend }))
         pushFile(FS.writeJson("16_MULTI_SESSION_MERGE.json", SOS.mergeWithCrossSessions(remotesSummary, { backend = opts.backend }), { role = "multi_session_merge", backend = opts.backend }))
         pushFile(FS.writeJson("17_UI_LIFECYCLE.json", TRACK.getUiLifecycleReport(), { role = "ui_lifecycle", backend = opts.backend }))
         pushFile(FS.writeJson("18_INVENTORY_HISTORY.json", TRACK.getInventoryHistoryReport(), { role = "inventory_history", backend = opts.backend }))
@@ -7938,18 +8880,21 @@ function AP.exportAll(opts)
         -- AP-P0-04 FIX: Compute GPA.analyze, Missing Data, Auto Intelligence Pack, Catch-Up & Unified Summary AFTER Trace audit!
         local gameplayAnalysis, featureCoverage = GPA.analyze(remotesSummary)
         pushFile(FS.writeJson("13_GAMEPLAY_FEATURE_COVERAGE.json", featureCoverage, { role = "gameplay_feature_coverage", backend = opts.backend }))
-        pushFile(FS.writeJson("15_MISSING_DATA_REPORT.json", AP.computeMissingData(remotesSummary, featureCoverage), { role = "missing_data_report", backend = opts.backend }))
+        local missingDataDoc = AP.computeMissingData(remotesSummary, featureCoverage)
+        pushFile(FS.writeJson("15_MISSING_DATA_REPORT.json", missingDataDoc, { role = "missing_data_report", backend = opts.backend }))
         pushFile(FS.writeJson("23_GAMEPLAY_ANALYSIS.json", gameplayAnalysis, { role = "deep_gameplay_analysis", backend = opts.backend }))
 
         local autoIntelPack = AP.buildAutoIntelligencePack(remotesSummary, gameplayAnalysis)
         pushFile(FS.writeJson("27_AUTO_INTELLIGENCE_PACK.json", autoIntelPack, { role = "auto_intelligence_pack", backend = opts.backend }))
         pushFile(FS.writeJson("28_FUNCTION_EVIDENCE_GAPS.json", AP.buildFunctionEvidenceGaps(autoIntelPack.functionKnowledge12Fields), { role = "function_evidence_gaps", backend = opts.backend }))
-        local crossCheck = AP.buildCrossReportChecks(remotesSummary, gameplayAnalysis, featureCoverage, autoIntelPack.functionKnowledge12Fields, validationReport)
+        local crossCheck = AP.buildCrossReportChecks(remotesSummary, gameplayAnalysis, featureCoverage, autoIntelPack.functionKnowledge12Fields, validationReport, evidenceGraphDoc)
         pushFile(FS.writeJson("29_CROSS_REPORT_CHECK.json", crossCheck, { role = "cross_report_check", backend = opts.backend }))
         pushFile(FS.writeJson("30_ENCODING_FIDELITY_AUDIT.json", {
             schema = "RUM_ENCODING_FIDELITY_AUDIT_V1", generatedAtUtc = U.utc(),
             sanitizedFileCount = #AP.encodingAudit, rows = AP.encodingAudit,
         }, { role = "encoding_fidelity_audit", backend = opts.backend }))
+        local coreQualityAudit = AP.buildCoreQualityAudit(remotesSummary, gameplayAnalysis, evidenceGraphDoc, validationReport, crossCheck, missingDataDoc)
+        pushFile(FS.writeJson("31_CORE_QUALITY_AUDIT.json", coreQualityAudit, { role = "core_quality_audit", backend = opts.backend }))
 
         local catchupChecklist = AP.buildPlaytestChecklist(remotesSummary, gameplayAnalysis, featureCoverage, validationReport)
         pushFile(FS.writeJson("25_PLAYTEST_CATCHUP_CHECKLIST.json", catchupChecklist, { role = "playtest_catchup_checklist", backend = opts.backend }))
@@ -7989,7 +8934,7 @@ function AP.exportAll(opts)
         local handoffLabel = handoffReady and "READY_FOR_HANDOFF" or (filesClean and "PARTIAL_NEEDS_MORE_PLAYTEST" or "NOT_READY_FOR_HANDOFF")
 
         local md = {
-            "# RUM SCANxGPT V3.4 - DATA HANDOFF PACK (5 Mandatory Core Pillars)",
+            "# RUM AUTO PRO x SCANxGPT V3.9 HARDENED - DATA HANDOFF PACK (5 Mandatory Core Pillars)",
             "",
             ("- **HANDOFF_STATUS:** `%s` | **Validator:** `%s` | **Trace:** `%s` | **SelfTest:** `%s`"):format(
                 handoffLabel, valVerdict, tostring(validationReport and validationReport.traceVerdict or "SKIP"), tostring(AP.lastSelfTestReport and AP.lastSelfTestReport.status or "NOT_RUN")),
@@ -8070,7 +9015,7 @@ function AP.exportAll(opts)
         local finalBytes = 0
         for _, f in ipairs(finalManifestFiles) do finalBytes = finalBytes + (tonumber(f.bytes) or 0) end
         manRes = FS.writeJson("10_BUNDLE_MANIFEST.json", {
-            schema = "RUM_AUTOPRO_MANIFEST_V3_3", version = AP.VERSION, placeId = AP.PLACE_ID, sessionId = AP.SESSION_ID,
+            schema = "RUM_AUTOPRO_MANIFEST_V3_5_UNIFIED", version = AP.VERSION, placeId = AP.PLACE_ID, sessionId = AP.SESSION_ID,
             corePriorityPolicy = AP.corePriorityPolicy,
             exportedAtUtc = U.utc(), exportDir = expDir, executorCapabilities = caps,
             handoffStatus = handoffLabel,
@@ -8319,7 +9264,7 @@ function AP.runSelfTests()
         end },
         { "24. P0-2 Source Coverage report computes pct accurately", function()
             local rep = SRC.getCoverageReport()
-            return (rep.schema == "RUM_SOURCE_COVERAGE_V1" and type(rep.coveragePct) == "number" and type(rep.byReason) == "table"), tostring(rep.coveragePct)
+            return (rep.schema == "RUM_SOURCE_COVERAGE_V2" and type(rep.coveragePct) == "number" and type(rep.byReason) == "table"), tostring(rep.schema)
         end },
         { "25. Feature 10 Module Safety Audit blocks HIGH/UNSAFE patterns", function()
             local fakeKey = "ReplicatedStorage.TestUnsafe|ModuleScript"
@@ -8725,19 +9670,187 @@ function AP.runSelfTests()
         local v = AP.validateExport({ backend = bk, manifestPath = "10_BUNDLE_MANIFEST.json", expectedOutCalls = 2, skipTraceAudit = true })
         return (v.verdict == "PASS_WITH_TRACE_DOWNGRADE" and v.effectiveLostCount == 2 and type(v.sequenceMismatchDetail) == "string"), tostring(v.effectiveLostCount) .. "|" .. tostring(v.sequenceMismatchDetail)
     end }
+    tests[#tests + 1] = { "64. V3.5 Nested Profile/Replica GC table scorer & case-insensitive GC_KEYS", function()
+        local wrapper = { Player = "rum", Profile = { Data = { coins = 500, gems = 25, inventory = { "Bow1" } } } }
+        local outerHits = scoreGcCandidateTable(wrapper)
+        local innerHits = scoreGcCandidateTable(wrapper.Profile.Data)
+        return (outerHits == nil and type(innerHits) == "table" and #innerHits == 3), tostring(innerHits and #innerHits)
+    end }
+    tests[#tests + 1] = { "65. V3.5 RamData Equipment _sig detects Equip Best swap with unchanged slot count", function()
+        local prevRef = STATE.ramDataRef
+        local pd = { Cash = 200, Equipped = { Slot1 = "Cat", Slot2 = "Dog" } }
+        STATE.bindRamDataTable(pd, "test_equip")
+        local s1 = STATE.snapshot()
+        pd.Equipped = { Slot1 = "Dragon", Slot2 = "Phoenix" }
+        local s2 = STATE.snapshot()
+        local d = STATE.diff(s1, s2)
+        STATE.ramDataRef = prevRef
+        return (s1["RamData.Equipped_len"] == 2 and s2["RamData.Equipped_len"] == 2 and d["RamData.Equipped_sig"] ~= nil), tostring(d["RamData.Equipped_sig"] and d["RamData.Equipped_sig"].after)
+    end }
+    tests[#tests + 1] = { "66. V3.5 Unified Summary exposes explicit Fuzz confirmation ratio & executionHealth", function()
+        local prevFuzz = FUZZ.results
+        FUZZ.results = {
+            ["RS.TestFuzz"] = {
+                remote = "RS.TestFuzz", status = "COMPLETED", probesRun = 10, plannedVariants = 10,
+                verdicts = { CONFIRMED_SUCCESS = 2, CONFIRMED_FAILURE = 1, ERROR_EXCEPTION = 0, TIMEOUT = 0, UNCONFIRMED_NO_SIGNAL = 7 },
+            }
+        }
+        local sum = AP.buildUnifiedSummaryTable({ remotesSummary = {} })
+        FUZZ.results = prevFuzz
+        local fRow = sum.rows[3]
+        return (fRow.pillar == "Fuzz" and fRow.executionHealth == "EXECUTION_CLEAN" and fRow.keyMetrics:find("Confirmed=3/10", 1, true) ~= nil and fRow.keyMetrics:find("Unconf=7/10", 1, true) ~= nil), tostring(fRow.keyMetrics)
+    end }
+    tests[#tests + 1] = { "67. V3.6 EvidenceGraph builds nodes/edges from caller+stateDiff & separates unverified interactions", function()
+        local prevLogs = SPY.logs
+        SPY.logs = {
+            { eventId = "EV_901", seq = 901, remote = "RS.Buy", method = "FireServer", caller = "ShopClient", argsLuau = "{'Sword'}", outcome = "state_changed", evidenceTier = "VERIFIED", stateDiff = { ["RamData.Cash"] = { before = 100, after = 50 } } },
+            { eventId = "EV_902", seq = 902, remote = "RS.Ping", method = "FireServer", caller = "PingClient", argsLuau = "{}", outcome = "no_change", evidenceTier = "NONE" },
+        }
+        local eg = AP.buildEvidenceGraph()
+        SPY.logs = prevLogs
+        return (eg.nodesCount >= 4 and eg.edgesCount >= 2 and eg.verifiedChainsCount == 1 and eg.unverifiedInteractionChainsCount == 1), tostring(eg.verifiedChainsCount) .. "|" .. tostring(eg.unverifiedInteractionChainsCount)
+    end }
+    tests[#tests + 1] = { "68. V3.6 MultiSourceInventory extracts Inventory & Equipped Pets from RamData tables", function()
+        local prevRef = STATE.ramDataRef
+        STATE.bindRamDataTable({ Inventory = { Sword1 = { Name = "IronSword", Level = 2 } }, EquippedPets = { Slot1 = { Name = "DragonPet", Power = 99 } } }, "test_ram_inv")
+        local snap = TRACK.captureMultiSourceInventory()
+        STATE.ramDataRef = prevRef
+        return (snap.totalItems >= 2 and snap.equippedPetsCount >= 1 and snap.equippedPets[1].name == "DragonPet"), tostring(snap.totalItems) .. "|" .. tostring(snap.equippedPetsCount)
+    end }
+    tests[#tests + 1] = { "69. V3.6 Knowledge 12-Fields recognizes 0-arg calls as valid NO_ARGS_REQUIRED input schema", function()
+        local prevMap = SRC.codeMap; SRC.codeMap = {}
+        local kn = AP.Knowledge.build12FieldProfiles({ { name = "ClaimAll", remote = "RS.ClaimAll", callsOut = 2, eventsIn = 0, parameters = { params = {}, replayableExact = true }, sampleCalls = { { method = "FireServer", argsN = 0, argsLuau = "{}" } } } }, nil, nil, nil, nil, nil)
+        SRC.codeMap = prevMap
+        local p = kn.profiles[1]
+        return (p ~= nil and type(p["03_Input"]) == "table" and p["03_Input"].kind == "NO_ARGS_REQUIRED"), tostring(p and p["03_Input"])
+    end }
+    tests[#tests + 1] = { "70. V3.6 CoreQualityAudit scores 8 cores & flags negative currency consistency anomaly", function()
+        local prevLogs = SPY.logs
+        SPY.logs = {
+            { eventId = "EV_910", seq = 910, remote = "RS.Spend", method = "FireServer", caller = "Shop", argsLuau = "{1}", preState = { ["RamData.Coins"] = 10 }, outcome = "state_changed", evidenceTier = "VERIFIED", stateDiff = { ["RamData.Coins"] = { before = 10, after = -5 } } },
+        }
+        local qa = AP.buildCoreQualityAudit({ { remote = "RS.Spend", callsOut = 1 } }, nil, nil, nil)
+        SPY.logs = prevLogs
+        return (qa.cores.recordQuality.completeRecords == 1 and qa.cores.outcomeVerification.verifiedSuccess == 1 and qa.cores.stateConsistency.anomalyCount == 1), tostring(qa.cores.stateConsistency.anomalyCount)
+    end }
+    tests[#tests + 1] = { "71. V3.7 EvidenceValidation detects overclaim when READY_AUTO lacks verified positive outcome", function()
+        local fakeGa = { remoteGameplayMap = { { remote = "RS.FakeReady", readinessForAuto = "READY_AUTO", hasVerifiedPositive = false } } }
+        local qa = AP.buildCoreQualityAudit({ { remote = "RS.FakeReady", callsOut = 1 } }, fakeGa, nil, nil, nil, nil)
+        return (qa.cores.evidenceValidation.overclaimViolationCount == 1 and qa.cores.evidenceValidation.scorePct == 80), tostring(qa.cores.evidenceValidation.overclaimViolationCount)
+    end }
+    tests[#tests + 1] = { "72. V3.7 CrossReportValidation catches unverified READY_AUTO & VERIFIED_HIGH mismatch", function()
+        local fakeGa = { summary = { totalRemotesAnalyzed = 1 }, remoteGameplayMap = { { remote = "RS.X", readinessForAuto = "READY_AUTO", hasVerifiedPositive = false } } }
+        local fakeFc = { features = { Core_Combat_Farm = { outcomeConfidence = "VERIFIED_HIGH", readinessForAuto = "PARTIAL_READY" } } }
+        local cr = AP.buildCrossReportChecks({ { remote = "RS.X" } }, fakeGa, fakeFc, { profilesCount = 1 }, nil, nil)
+        return (cr.status == "INCONSISTENT" and cr.issueCount == 2), tostring(cr.issueCount)
+    end }
+    tests[#tests + 1] = { "73. V3.7 SemanticLayer classifies action intent & 3-way outcome records accurately", function()
+        local i1 = AP.Semantic.classifyActionIntent("Remotes.BuySword", nil)
+        local c1 = AP.Semantic.classifyOutcomeRecord({ outcome = "failure_message", failureReason = "Not enough cash" })
+        local c2 = AP.Semantic.classifyOutcomeRecord({ outcome = "no_change", evidenceTier = "NONE" })
+        return (i1 == "economy_spend" and c1 == "CONFIRMED_FAILURE" and c2 == "UNVERIFIED"), tostring(i1) .. "|" .. tostring(c1) .. "|" .. tostring(c2)
+    end }
+    tests[#tests + 1] = { "74. V3.7 AggregationLayer deduplicates identical remote signatures & computes dedupRatioPct", function()
+        local agg = AP.buildAggregationReport({ { remote = "RS.Hit" } }, {
+            { remote = "RS.Hit", method = "FireServer", argsLuau = "{1}", outcome = "state_changed" },
+            { remote = "RS.Hit", method = "FireServer", argsLuau = "{1}", outcome = "state_changed" },
+            { remote = "RS.Hit", method = "FireServer", argsLuau = "{1}", outcome = "state_changed" },
+            { remote = "RS.Hit", method = "FireServer", argsLuau = "{2}", outcome = "state_changed" },
+        })
+        return (agg.rawRecords == 4 and agg.uniqueSignatures == 2 and agg.duplicateRecordsCollapsed == 2 and agg.dedupRatioPct == 50), tostring(agg.uniqueSignatures) .. "|" .. tostring(agg.dedupRatioPct)
+    end }
+    tests[#tests + 1] = { "75. V3.8 StaticInputSchemaMiner infers arity & argTypes from decompiled FireServer calls", function()
+        local res = AP.Miners.mineStaticInputSchemas({ k = { path = "ShopClient", text = 'Remotes.BuyItem:FireServer("Sword1", 3, true)' } })
+        local r = res["buyitem"]
+        return (r ~= nil and r.arity == 3 and r.argTypes[1] == "string_literal" and r.argTypes[2] == "number_literal" and r.argTypes[3] == "boolean_literal"), tostring(r and r.arity)
+    end }
+    tests[#tests + 1] = { "76. V3.8 StaticPreconditionMiner extracts guard expressions near FireServer", function()
+        local res = AP.Miners.mineStaticPreconditions({ k = { path = "UpgradeClient", text = 'if playerCoins >= 500 then Remotes.UpgradeBow:FireServer("Power") end' } })
+        local r = res["upgradebow"]
+        return (r ~= nil and #r.guards == 1 and r.guards[1].expr == "playerCoins >= 500"), tostring(r and r.guards[1] and r.guards[1].expr)
+    end }
+    tests[#tests + 1] = { "77. V3.8 DependencyHealthCheck verifies all 9 core export dependencies are non-nil", function()
+        local dh = AP.runDependencyHealthCheck({ verdict = "PASS" })
+        return (dh.checkedCount == 9 and #dh.missingDependencies == 0), tostring(#dh.missingDependencies)
+    end }
+    tests[#tests + 1] = { "78. V3.8 Knowledge 12-Fields uses static fallback for uncalled Remote Input & Preconditions", function()
+        local prevMap = SRC.codeMap
+        SRC.codeMap = { k = { path = "ShopC", text = 'if playerCash >= 250 then Remotes.UnlockPet:FireServer("Cat", 1) end' } }
+        local kn = AP.Knowledge.build12FieldProfiles({ { name = "UnlockPet", remote = "RS.UnlockPet", callsOut = 0, eventsIn = 0 } }, nil, nil, nil, nil, nil)
+        SRC.codeMap = prevMap
+        local p = kn.profiles[1]
+        return (p ~= nil and type(p["02_Preconditions"]) == "table" and p["02_Preconditions"].basis == "STATIC_SOURCE_HINT_UNVERIFIED" and type(p["03_Input"]) == "table" and p["03_Input"].kind == "STATIC_CALLSITE_SCHEMA"), tostring(p and p["03_Input"] and p["03_Input"].kind)
+    end }
+    tests[#tests + 1] = { "79. V3.9 StaticInputSchemaMiner handles nested commas in tables & Vector3.new without over-counting arity", function()
+        local res = AP.Miners.mineStaticInputSchemas({ k = { path = "CombatC", text = 'Remotes.CastSkill:FireServer({id = 1, dmg = 50}, Vector3.new(1, 2, 3), "Fire")' } })
+        local r = res["castskill"]
+        return (r ~= nil and r.arity == 3 and r.argTypes[1] == "table_literal" and r.argTypes[2] == "spatial_ctor" and r.argTypes[3] == "string_literal"), tostring(r and r.arity)
+    end }
+    tests[#tests + 1] = { "80. V3.9 StaticPreconditionMiner scopes guards to local 15-line window (no cross-script bleed)", function()
+        local pad = string.rep("-- filler\n", 20)
+        local txt = 'if playerCoins >= 999 then Remotes.BuyA:FireServer() end\n' .. pad .. 'Remotes.ClaimFree:FireServer()\n'
+        local res = AP.Miners.mineStaticPreconditions({ k = { path = "MultiC", text = txt } })
+        return (res["buya"] ~= nil and res["claimfree"] == nil), tostring(res["buya"] ~= nil) .. "|" .. tostring(res["claimfree"] == nil)
+    end }
+    tests[#tests + 1] = { "81. V3.9 EvidenceGraph creates server_push_ack node & edge from entry.serverPushResponses", function()
+        local prevLogs = SPY.logs
+        SPY.logs = {
+            { eventId = "EV_950", seq = 950, remote = "RS.Spin", method = "FireServer", caller = "SpinC", argsLuau = "{}", outcome = "server_push_ack", evidenceTier = "NONE", serverPushResponses = { { remote = "RS.SpinResult", subCommand = "Win", argsLuau = "{'Win'}" } } },
+        }
+        local eg = AP.buildEvidenceGraph()
+        SPY.logs = prevLogs
+        local foundPush = false
+        for _, nd in ipairs(eg.nodes) do if nd.type == "server_push_ack" then foundPush = true; break end end
+        return (foundPush and eg.edgesCount >= 2), tostring(foundPush) .. "|" .. tostring(eg.edgesCount)
+    end }
+    tests[#tests + 1] = { "82. V3.9 Knowledge 04_Output exposes serverPushLinkedCount when server push ACK is linked", function()
+        local prevMap = SRC.codeMap; SRC.codeMap = {}
+        local kn = AP.Knowledge.build12FieldProfiles({ { name = "Spin", remote = "RS.Spin", callsOut = 1, eventsIn = 0, serverPushLinkedCount = 2 } }, nil, nil, nil, nil, nil)
+        SRC.codeMap = prevMap
+        local p = kn.profiles[1]
+        return (p ~= nil and type(p["04_Output"]) == "table" and p["04_Output"].serverPushLinkedCount == 2), tostring(p and p["04_Output"] and p["04_Output"].serverPushLinkedCount)
+    end }
+    tests[#tests + 1] = { "83. V3.9.4 MapSweep collectSweepTargets deduplicates nearby coordinates within spacing threshold", function()
+        local pts = WORLD.collectSweepTargets({ minSpacingStuds = 50, customPoints = {
+            { label = "Map1", x = 0, y = 10, z = 0 },
+            { label = "Map1_Near", x = 10, y = 10, z = 5 },
+            { label = "Map2", x = 200, y = 10, z = 0 },
+        } })
+        return (#pts == 2 and pts[1].label == "Map1" and pts[2].label == "Map2"), tostring(#pts)
+    end }
+    tests[#tests + 1] = { "84. V3.9.4 SafeAutoProbeUI allows Daily/EquipBest/Index & hard-blocks Robux/Buy/Delete/Rebirth", function()
+        local ok1 = UI_MAP.isSafeAutoProbeButton("PlayerGui.Daily.ClaimBtn", "Claim")
+        local ok2 = UI_MAP.isSafeAutoProbeButton("PlayerGui.Pets.EquipBest", "Equip Best")
+        local bad1 = UI_MAP.isSafeAutoProbeButton("PlayerGui.Shop.BuyRobux", "Buy 99 Robux")
+        local bad2 = UI_MAP.isSafeAutoProbeButton("PlayerGui.Pets.DeleteAll", "Delete")
+        local bad3 = UI_MAP.isSafeAutoProbeButton("PlayerGui.Rebirth.ClaimRebirth", "Rebirth")
+        return (ok1 == true and ok2 == true and bad1 == false and bad2 == false and bad3 == false), tostring(ok1) .. "|" .. tostring(bad1) .. "|" .. tostring(bad3)
+    end }
+    tests[#tests + 1] = { "85. V3.9.5 PlaytestProgress computes 0% to 100% milestones & actionable nextHint", function()
+        local p0 = AP.computePlaytestProgress({ outCalls = 0, distinctActions = 0, verifiedDiffs = 0, uiOrInvEvents = 0 })
+        local pMid = AP.computePlaytestProgress({ outCalls = 3, distinctActions = 2, verifiedDiffs = 1, uiOrInvEvents = 2 })
+        local pFull = AP.computePlaytestProgress({ outCalls = 8, distinctActions = 5, verifiedDiffs = 4, uiOrInvEvents = 6 })
+        return (p0.pct == 0 and pMid.pct == 60 and pFull.pct == 100 and pFull.nextHint:find("100%%", 1, true) == nil and pFull.nextHint:find("SCAN", 1, true) ~= nil), tostring(p0.pct) .. "|" .. tostring(pMid.pct) .. "|" .. tostring(pFull.pct)
+    end }
     local pass, fail, results = 0, 0, {}
-    for _, tc in ipairs(tests) do
+    local totalN = #tests
+    for idx, tc in ipairs(tests) do
+        if AP.closed then break end
         local ok, res, note = pcall(tc[2])
         if ok and res == true then
             pass = pass + 1
             results[#results + 1] = { name = tc[1], status = "PASS" }
-            logMsg("INFO", "[PASS] " .. tc[1])
         else
             fail = fail + 1
             results[#results + 1] = { name = tc[1], status = "FAIL", detail = tostring(ok and note or res) }
             logMsg("ERROR", "[FAIL] " .. tc[1] .. " -> " .. tostring(ok and note or res))
         end
+        if idx % 4 == 0 then
+            AP.setRunState("RUNNING", "SELFTEST", ("Self-Test %d/%d (%d PASS, %d FAIL)..."):format(idx, totalN, pass, fail))
+            task.wait()
+        end
     end
+    logMsg(fail == 0 and "INFO" or "WARN", ("Self-Test xong: %d PASS / %d FAIL (tong %d)."):format(pass, fail, totalN))
     AP.lastSelfTestReport = {
         status = (fail == 0) and "EXECUTED_PASS" or "EXECUTED_WITH_FAILURES",
         executedAtUtc = U.utc(),
@@ -8751,205 +9864,229 @@ function AP.runSelfTests()
 end
 
 -- =====================================================================
--- 13. DELTA MOBILE COMPACT HUD (UIScale + Collapsible Log + Touch-Safe Drag)
+-- 13. OBSIDIAN HUB / RESPONSIVE HUD / OPTIONAL ANTI-AFK
 -- =====================================================================
+do
 local PAL = {
-    bg = Color3.fromRGB(14, 18, 22), panel = Color3.fromRGB(21, 27, 33),
-    sub = Color3.fromRGB(28, 36, 44), green = Color3.fromRGB(46, 168, 110),
-    accent = Color3.fromRGB(91, 235, 163), blue = Color3.fromRGB(44, 92, 138),
-    amber = Color3.fromRGB(196, 136, 42), purple = Color3.fromRGB(122, 72, 168),
-    red = Color3.fromRGB(190, 62, 62), text = Color3.fromRGB(236, 243, 245),
-    muted = Color3.fromRGB(150, 170, 182), border = Color3.fromRGB(46, 60, 70),
+	bgBase       = Color3.fromRGB(13, 17, 23),    -- #0d1117 (60% nen chinh)
+	bgSidebar    = Color3.fromRGB(10, 14, 20),    -- #0a0e14 (thanh ben & console)
+	bgSurface    = Color3.fromRGB(19, 25, 34),    -- #131922 (30% card / nut mac dinh)
+	bgSurfaceHov = Color3.fromRGB(25, 33, 45),    -- #19212d (hover / tab active)
+	bgDone       = Color3.fromRGB(17, 23, 32),    -- #111720 (nut da hoan thanh)
+	stroke       = Color3.fromRGB(38, 48, 62),    -- vien manh ro net
+	accentGreen  = Color3.fromRGB(21, 128, 93),   -- #15805d (10% diem nhan NEXT / OK)
+	greenSoft    = Color3.fromRGB(110, 231, 183), -- #6ee7b7 (chu xanh la diu, de doc)
+	greenMint    = Color3.fromRGB(236, 253, 245), -- #ecfdf5 (mo ta tren nen xanh la)
+	accentBlue   = Color3.fromRGB(22, 41, 68),    -- #162944 (kinh xanh blue dang chay)
+	blueStroke   = Color3.fromRGB(59, 130, 246),  -- #3b82f6 (vien xanh blue)
+	blueSoft     = Color3.fromRGB(147, 197, 253), -- #93c5fd (chu xanh blue nhat)
+	blueIce      = Color3.fromRGB(219, 234, 254), -- #dbeafe (mo ta tren nen xanh blue)
+	text         = Color3.fromRGB(241, 245, 249), -- #f1f5f9 (chu chinh)
+	textSub      = Color3.fromRGB(203, 213, 225), -- #cbd5e1 (chu phu ro rang)
+	muted        = Color3.fromRGB(148, 163, 184), -- #94a3b8 (chu mo tang do tuong phan)
+	dim          = Color3.fromRGB(115, 132, 154), -- #73849a (nhan nho de doc)
 }
-local function mk(cls, parent, props) local o = Instance.new(cls); for k, v in pairs(props or {}) do o[k] = v end; o.Parent = parent; return o end
-
-local BASE_W, FULL_H, COMPACT_H = 416, 304, 188
-local logExpanded = AP.loadUiSettings().logExpanded
-
-local sg = Instance.new("ScreenGui")
-sg.Name = "RUM_AutoPro_V3_UI"
-sg.ResetOnSpawn = false
-sg.DisplayOrder = 1002
-sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-sg.IgnoreGuiInset = false
-do
-    local mounted = false
-    local candidates = { { uiContainer, uiContainerKind } }
-    pcall(function()
-        local cg = game:GetService("CoreGui")
-        if cg and cg ~= uiContainer then candidates[#candidates + 1] = { cg, "CoreGui" } end
-    end)
-    if playerGui ~= uiContainer then candidates[#candidates + 1] = { playerGui, "PlayerGui" } end
-    for _, cand in ipairs(candidates) do
-        local okM = pcall(function() sg.Parent = cand[1] end)
-        if okM and sg.Parent == cand[1] then
-            uiContainer = cand[1]; uiContainerKind = cand[2]; AP.UI_CONTAINER_KIND = cand[2]
-            mounted = true; break
-        end
-    end
-    if not mounted then warn("[RUM AutoPro V2.5.2] Khong the gan ScreenGui vao bat ky container nao.") end
+PAL.amber = Color3.fromRGB(217,155,56)
+PAL.red = Color3.fromRGB(190,62,62)
+local function mk(cls,parent,props)
+    local o=Instance.new(cls)
+    for k,v in pairs(props or {}) do o[k]=v end
+    o.Parent=parent
+    return o
 end
-AP.uiRoot = sg
-
-local main = mk("Frame", sg, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(BASE_W, logExpanded and FULL_H or COMPACT_H), BackgroundColor3 = PAL.bg, BorderSizePixel = 0, Active = true, ClipsDescendants = true })
-mk("UICorner", main, { CornerRadius = UDim.new(0, 10) })
-mk("UIStroke", main, { Color = PAL.border, Thickness = 1 })
-local mainScale = mk("UIScale", main, { Scale = 1 })
-
--- Floating Pill (48x48px, hien thi trang thai REC/RUN/V2.5 khi thu gon)
-local pill = mk("TextButton", sg, { Text = "V3.4", Position = UDim2.fromOffset(10, 56), Size = UDim2.fromOffset(48, 48), BackgroundColor3 = PAL.green, TextColor3 = PAL.text, Font = Enum.Font.GothamBold, TextSize = 11, Visible = false, BorderSizePixel = 0, AutoButtonColor = true })
-mk("UICorner", pill, { CornerRadius = UDim.new(1, 0) })
-mk("UIStroke", pill, { Color = PAL.border, Thickness = 1.5 })
-local pillScale = mk("UIScale", pill, { Scale = 1 })
-
+local function rounded(o,r) mk("UICorner",o,{CornerRadius=UDim.new(0,r or 8)}) end
+local function border(o,col) return mk("UIStroke",o,{Color=col or PAL.stroke,Thickness=1}) end
+local function label(parent,text,x,y,w,h,size,color,bold)
+    return mk("TextLabel",parent,{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundTransparency=1,Font=bold and Enum.Font.GothamBold or Enum.Font.Gotham,TextSize=size,TextColor3=color or PAL.text,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd})
+end
+local function button(parent,text,x,y,w,h)
+    local o=mk("TextButton",parent,{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=PAL.bgSurface,TextColor3=PAL.textSub,Font=Enum.Font.GothamBold,TextSize=11,BorderSizePixel=0,AutoButtonColor=true})
+    rounded(o,6); border(o); return o
+end
+local W,FULL,COMPACT=548,376,288
+local logExpanded=AP.loadUiSettings().logExpanded
+local sg=Instance.new("ScreenGui")
+sg.Name="RUM_AutoPro_V3_UI"; sg.ResetOnSpawn=false; sg.DisplayOrder=1002; sg.ZIndexBehavior=Enum.ZIndexBehavior.Sibling; sg.IgnoreGuiInset=false
+local mounted=false
+for _,cand in ipairs({{uiContainer,uiContainerKind},{playerGui,"PlayerGui"}}) do
+    if cand[1] then
+        local ok=pcall(function() sg.Parent=cand[1] end)
+        if ok and sg.Parent==cand[1] then mounted=true; AP.UI_CONTAINER_KIND=cand[2]; break end
+    end
+end
+if not mounted then warn("[RUM] UI mount failed"); sg:Destroy(); return end
+AP.uiRoot=sg
+local main=mk("Frame",sg,{Name="ObsidianHub",AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromOffset(W,logExpanded and FULL or COMPACT),BackgroundColor3=PAL.bgBase,BorderSizePixel=0,ClipsDescendants=true,Active=true})
+rounded(main,12); border(main)
+local mainScale=mk("UIScale",main,{Scale=1})
+local hdr=mk("Frame",main,{Size=UDim2.fromOffset(W,40),BackgroundColor3=PAL.bgSidebar,BorderSizePixel=0,Active=true})
+local dragHandle=mk("Frame",hdr,{Size=UDim2.fromOffset(320,40),BackgroundTransparency=1,Active=true})
+label(dragHandle,"RUM AUTO PRO / OBSIDIAN",12,4,300,17,13,PAL.text,true)
+label(dragHandle,"V3.9.6 UI | Core V3.9.5 | "..tostring(AP.UI_CONTAINER_KIND),12,21,300,13,10,PAL.muted,false)
+local idleBtn=button(hdr,"AFK: OFF",324,6,76,28)
+local logToggleBtn=button(hdr,logExpanded and "LOG: ON" or "LOG: OFF",406,6,66,28)
+local minBtn=button(hdr,"-",478,6,28,28)
+local closeBtn=button(hdr,"X",512,6,28,28); closeBtn.BackgroundColor3=PAL.red
+local sidebar=mk("Frame",main,{Position=UDim2.fromOffset(0,40),Size=UDim2.new(0,116,1,-40),BackgroundColor3=PAL.bgSidebar,BorderSizePixel=0})
+local content=mk("Frame",main,{Position=UDim2.fromOffset(124,48),Size=UDim2.new(1,-132,1,-56),BackgroundTransparency=1})
+local hero=mk("Frame",content,{Size=UDim2.fromOffset(416,62),BackgroundColor3=PAL.bgSurface,BorderSizePixel=0})
+rounded(hero);border(hero)
+local heroTitle=label(hero,"Ready",10,5,270,17,12,PAL.text,true)
+local heroDesc=label(hero,"Record gameplay samples",10,24,392,14,10,PAL.textSub,false)
+local badgeLbl=label(hero,"READY",286,5,76,17,10,PAL.greenSoft,true)
+local pctLbl=label(hero,"0%",362,5,44,17,12,PAL.text,true);pctLbl.TextXAlignment=Enum.TextXAlignment.Right
+local track=mk("Frame",hero,{Position=UDim2.fromOffset(10,48),Size=UDim2.fromOffset(396,6),BackgroundColor3=PAL.bgSidebar,BorderSizePixel=0,ClipsDescendants=true});rounded(track,3)
+local progFill=mk("Frame",track,{Size=UDim2.new(0,0,1,0),BackgroundColor3=PAL.accentGreen,BorderSizePixel=0});rounded(progFill,3)
+local pill=button(sg,"",56,12,96,28);pill.Name="MiniHud";pill.Visible=false;pill.BackgroundColor3=PAL.bgBase;pill.ClipsDescendants=true
+local pillScale=mk("UIScale",pill,{Scale=1})
+local dot=mk("Frame",pill,{Position=UDim2.fromOffset(8,10),Size=UDim2.fromOffset(6,6),BackgroundColor3=PAL.greenSoft,BorderSizePixel=0});rounded(dot,3)
+local miniLabel=label(pill,"V3.9.6 0%",19,0,74,26,10,PAL.text,true)
+local miniTrack=mk("Frame",pill,{Position=UDim2.new(0,0,1,-2),Size=UDim2.new(1,0,0,2),BackgroundColor3=PAL.bgSurfaceHov,BorderSizePixel=0})
+local miniFill=mk("Frame",miniTrack,{Size=UDim2.new(0,0,1,0),BackgroundColor3=PAL.accentGreen,BorderSizePixel=0})
+local defs={{"rec","Playtest","REC Playtest","Record actions"},{"scan","Deep Scan","SCAN All","Source / Data / World"},{"fuzz","Fuzz + Rate","FUZZ & Rate","Optional checks"},{"exp","Export","EXPORT Pack","JSON / ZIP / Validation"}}
+local cards={}
+for i,d in ipairs(defs) do
+    local y=10+(i-1)*30
+    local num=label(sidebar,tostring(i),8,y,20,22,11,PAL.muted,true);num.BackgroundTransparency=0;num.BackgroundColor3=PAL.bgSurface;num.TextXAlignment=Enum.TextXAlignment.Center;rounded(num,10)
+    local sl=label(sidebar,d[2],34,y,78,22,10,PAL.muted,true)
+    local x=((i-1)%2)*210;local cy=68+math.floor((i-1)/2)*55
+    local card=button(content,"",x,cy,206,49)
+    local title=label(card,tostring(i)..". "..d[3],9,5,145,17,11,PAL.text,true)
+    local sub=label(card,d[4],9,25,188,15,10,PAL.textSub,false)
+    local tag=label(card,"IDLE",155,5,44,17,9,PAL.muted,true);tag.TextXAlignment=Enum.TextXAlignment.Center
+    cards[d[1]]={card=card,title=title,sub=sub,tag=tag,num=num,side=sl,stroke=card:FindFirstChildOfClass("UIStroke")}
+end
+local stats=mk("Frame",sidebar,{Position=UDim2.fromOffset(8,134),Size=UDim2.fromOffset(100,104),BackgroundColor3=PAL.bgSurface,BorderSizePixel=0});rounded(stats);border(stats)
+local statsLabel=label(stats,"OUT: 0\nIN: 0\nVER: 0\nSRC: 0\nDATA: 0\nRAM: --",6,5,88,94,10,PAL.textSub,false);statsLabel.TextYAlignment=Enum.TextYAlignment.Top;statsLabel.TextTruncate=Enum.TextTruncate.None
+local sweepBtn=button(content,"MAP SWEEP",0,180,79,28)
+local probeBtn=button(content,"UI PROBE",83,180,79,28)
+local modeBtn=button(content,"LOG: ALL",166,180,79,28)
+local fireBtn=button(content,"FIRE NEAR",249,180,79,28)
+local testBtn=button(content,"TEST "..tostring(AP.SELF_TEST_TOTAL),332,180,84,28)
+local logFrame=mk("ScrollingFrame",content,{Visible=logExpanded,Position=UDim2.fromOffset(0,214),Size=UDim2.new(1,0,1,-214),BackgroundColor3=PAL.bgSidebar,BorderSizePixel=0,ScrollBarThickness=4,ScrollingDirection=Enum.ScrollingDirection.Y,AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.fromOffset(0,0)});rounded(logFrame);border(logFrame)
+mk("UIPadding",logFrame,{PaddingTop=UDim.new(0,5),PaddingBottom=UDim.new(0,5),PaddingLeft=UDim.new(0,7),PaddingRight=UDim.new(0,7)})
+mk("UIListLayout",logFrame,{SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,2)})
+local function clampFrame(frame)
+    local vp=sg.AbsoluteSize; local sz=frame.AbsoluteSize
+    if vp.X<=0 or vp.Y<=0 then return end
+    local pos=frame.Position;local anc=frame.AnchorPoint
+    local x=pos.X.Scale*vp.X+pos.X.Offset;local y=pos.Y.Scale*vp.Y+pos.Y.Offset
+    local minX=sz.X*anc.X;local minY=sz.Y*anc.Y
+    x=math.clamp(x,minX,math.max(minX,vp.X-sz.X*(1-anc.X)))
+    y=math.clamp(y,minY,math.max(minY,vp.Y-sz.Y*(1-anc.Y)))
+    frame.Position=UDim2.fromOffset(x,y)
+end
 local function updateResponsiveScale()
-    local cam = workspace.CurrentCamera
-    if not cam then return end
-    local vp = cam.ViewportSize
-    if vp.X <= 0 or vp.Y <= 0 then return end
-    local curH = logExpanded and FULL_H or COMPACT_H
-    local sW = (vp.X - 18) / BASE_W
-    local sH = (vp.Y - 18) / curH
-    local s = math.clamp(math.min(sW, sH), 0.62, 1.05)
-    mainScale.Scale = U.round(s, 3)
-    pillScale.Scale = U.round(math.clamp(math.min(vp.X, vp.Y) / 420, 0.85, 1.15), 3)
+    local cam=workspace.CurrentCamera;local vp=sg.AbsoluteSize
+    if vp.X<=0 or vp.Y<=0 then if not cam then return end; vp=cam.ViewportSize end
+    if vp.X<=0 or vp.Y<=0 then return end
+    mainScale.Scale=math.max(.1,math.min(1.05,(vp.X-12)/W,(vp.Y-12)/(logExpanded and FULL or COMPACT)))
+    pillScale.Scale=math.clamp(math.min(vp.X,vp.Y)/420,.85,1.15)
+    AP.runUiTask("layout_clamp",function(valid) task.wait();if valid() then clampFrame(main);clampFrame(pill) end end,true)
 end
+addConn(sg:GetPropertyChangedSignal("AbsoluteSize"),updateResponsiveScale)
 updateResponsiveScale()
-do
-    local camConn = nil
-    local function hookCam(cam)
-        if camConn then pcall(function() camConn:Disconnect() end); camConn = nil end
-        if cam then
-            camConn = addConn(cam:GetPropertyChangedSignal("ViewportSize"), updateResponsiveScale)
-            updateResponsiveScale()
-        end
-    end
-    hookCam(workspace.CurrentCamera)
-    addConn(workspace:GetPropertyChangedSignal("CurrentCamera"), function() hookCam(workspace.CurrentCamera) end)
-end
-
--- Header gon 36px voi 3 nut ngon tay: LOG, -, X
-local hdr = mk("Frame", main, { Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = PAL.panel, BorderSizePixel = 0, Active = true })
-mk("UICorner", hdr, { CornerRadius = UDim.new(0, 10) })
-mk("TextLabel", hdr, { Text = "RUM SCANxGPT V3.4.1", Position = UDim2.fromOffset(10, 4), Size = UDim2.new(1, -138, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = PAL.accent, TextXAlignment = Enum.TextXAlignment.Left })
-mk("TextLabel", hdr, { Text = ("Unified Mobile+PC | UI: %s"):format(tostring(uiContainerKind)), Position = UDim2.fromOffset(10, 20), Size = UDim2.new(1, -138, 0, 13), BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 9, TextColor3 = PAL.muted, TextXAlignment = Enum.TextXAlignment.Left })
-
-local logToggleBtn = mk("TextButton", hdr, { Text = logExpanded and "LOG:ON" or "LOG:OFF", Position = UDim2.new(1, -124, 0, 4), Size = UDim2.fromOffset(52, 28), BackgroundColor3 = logExpanded and PAL.blue or PAL.sub, TextColor3 = PAL.text, Font = Enum.Font.GothamBold, TextSize = 10, BorderSizePixel = 0 })
-mk("UICorner", logToggleBtn, { CornerRadius = UDim.new(0, 6) })
-local minBtn = mk("TextButton", hdr, { Text = "-", Position = UDim2.new(1, -66, 0, 4), Size = UDim2.fromOffset(28, 28), BackgroundColor3 = PAL.sub, TextColor3 = PAL.text, Font = Enum.Font.GothamBold, TextSize = 16, BorderSizePixel = 0 })
-mk("UICorner", minBtn, { CornerRadius = UDim.new(0, 6) })
-local closeBtn = mk("TextButton", hdr, { Text = "X", Position = UDim2.new(1, -34, 0, 4), Size = UDim2.fromOffset(28, 28), BackgroundColor3 = PAL.red, TextColor3 = PAL.text, Font = Enum.Font.GothamBold, TextSize = 13, BorderSizePixel = 0 })
-mk("UICorner", closeBtn, { CornerRadius = UDim.new(0, 6) })
-
--- Touch-safe drag: phan biet keo (drag) vs bam (tap) & giu khung trong man hinh
-local function makeTouchDrag(frame, handle, onTap)
-    local dragging, moved, dInput, startM, startP = false, false, nil, nil, nil
-    addConn(handle.InputBegan, function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-            dragging = true; moved = false; startM = inp.Position; startP = frame.Position
-            inp.Changed:Connect(function()
-                if inp.UserInputState == Enum.UserInputState.End then
-                    local wasTap = dragging and not moved
-                    dragging = false
-                    if wasTap and type(onTap) == "function" then pcall(onTap) end
-                end
-            end)
-        end
+local function drag(frame,handle,onTap)
+    local active,origin,start,moved
+    addConn(handle.InputBegan,function(inp)
+        if active then return end
+        if inp.UserInputType~=Enum.UserInputType.Touch and inp.UserInputType~=Enum.UserInputType.MouseButton1 then return end
+        active=inp;origin=inp.Position;start=frame.Position;moved=false
     end)
-    addConn(handle.InputChanged, function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch then dInput = inp end
+    addConn(UserInputService.InputChanged,function(inp)
+        if not active then return end
+        if inp~=active and not (active.UserInputType==Enum.UserInputType.MouseButton1 and inp.UserInputType==Enum.UserInputType.MouseMovement) then return end
+        local d=inp.Position-origin
+        if d.Magnitude>7 then moved=true end
+        if moved then frame.Position=UDim2.new(start.X.Scale,start.X.Offset+d.X,start.Y.Scale,start.Y.Offset+d.Y);clampFrame(frame) end
     end)
-    addConn(UserInputService.InputChanged, function(inp)
-        if inp == dInput and dragging and startM and startP then
-            local d = inp.Position - startM
-            if d.Magnitude > 7 then moved = true end
-            if moved then
-                local nx = startP.X.Offset + d.X
-                local ny = startP.Y.Offset + d.Y
-                local cam = workspace.CurrentCamera
-                if cam then
-                    local vp = cam.ViewportSize
-                    if frame.AnchorPoint.X == 0.5 then
-                        local limX = math.max(40, vp.X * 0.45)
-                        local limY = math.max(40, vp.Y * 0.45)
-                        nx = math.clamp(nx, -limX, limX)
-                        ny = math.clamp(ny, -limY, limY)
-                    else
-                        nx = math.clamp(nx, 4, math.max(4, vp.X - 54))
-                        ny = math.clamp(ny, 4, math.max(4, vp.Y - 54))
-                    end
-                end
-                frame.Position = UDim2.new(startP.X.Scale, nx, startP.Y.Scale, ny)
-            end
-        end
+    addConn(UserInputService.InputEnded,function(inp)
+        if inp~=active then return end
+        active=nil
+        if not moved and onTap then onTap() end
     end)
 end
-makeTouchDrag(main, hdr, nil)
-makeTouchDrag(pill, pill, function() main.Visible = true; pill.Visible = false; updateResponsiveScale() end)
-
--- Thanh thong ke sieu gon 38px (2 dong)
-local statsBar = mk("Frame", main, { Position = UDim2.fromOffset(8, 42), Size = UDim2.new(1, -16, 0, 38), BackgroundColor3 = PAL.panel, BorderSizePixel = 0 })
-mk("UICorner", statsBar, { CornerRadius = UDim.new(0, 7) })
-local statLbl1 = mk("TextLabel", statsBar, { Text = "Rem: 0 out | 0 in | Fuzz: 0 (0 OK) | Rate: 0", Position = UDim2.fromOffset(8, 3), Size = UDim2.new(1, -16, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = PAL.text, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd })
-local statLbl2 = mk("TextLabel", statsBar, { Text = "Src: 0 | Data: 0 | GC: 0 | World: 0 | RAM: 0MB", Position = UDim2.fromOffset(8, 19), Size = UDim2.new(1, -16, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = PAL.muted, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd })
-
-local function mkBtn(txt, x, y, w, h, col, txtSize)
-    local b = mk("TextButton", main, { Text = txt, Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h), BackgroundColor3 = col, TextColor3 = PAL.text, Font = Enum.Font.GothamBold, TextSize = txtSize or 11, BorderSizePixel = 0 })
-    mk("UICorner", b, { CornerRadius = UDim.new(0, 7) })
-    return b
+ drag(main,dragHandle,nil)
+ drag(pill,pill,function() main.Visible=true;pill.Visible=false;updateResponsiveScale() end)
+local Hub={}
+function Hub:SetStepState(id,state,tag)
+    local c=cards[id];if not c then return end
+    local bg,fg,edge=PAL.bgSurface,PAL.muted,PAL.stroke
+    if state=="primary" then bg,fg,edge=PAL.accentGreen,PAL.greenMint,PAL.greenSoft
+    elseif state=="running" then bg,fg,edge=PAL.accentBlue,PAL.blueIce,PAL.blueStroke
+    elseif state=="done" then bg,fg=PAL.bgDone,PAL.greenSoft
+    elseif state=="error" then fg,edge=PAL.red,PAL.red end
+    c.card.BackgroundColor3=bg;c.stroke.Color=edge;c.tag.TextColor3=fg;c.sub.TextColor3=state=="primary" and PAL.greenMint or PAL.textSub;c.num.BackgroundColor3=bg;c.num.TextColor3=fg;c.side.TextColor3=fg
+    c.tag.Text=tag or state:upper()
 end
-
--- Hang 1: 4 nut chinh cao 34px, rong 96px (de bam bang ngon tay)
-local recBtn  = mkBtn("1. REC",       8, 86, 96, 34, PAL.blue, 11)
-local scanBtn = mkBtn("2. SCAN",    110, 86, 96, 34, PAL.amber, 11)
-local fuzzBtn = mkBtn("3. FUZZ",    212, 86, 96, 34, PAL.purple, 11)
-local expBtn  = mkBtn("4. EXPORT",  314, 86, 94, 34, PAL.green, 11)
-
--- Hang 2: 5 nut phu nang len cao 28px (chong bam nham tren dien thoai)
-local compactBtn = mkBtn("COMPACT",   8, 126, 76, 28, PAL.sub, 10)
-local fireBtn    = mkBtn("FIRE NEAR",89, 126, 76, 28, PAL.sub, 10)
-local modeBtn    = mkBtn("LOG: ALL", 170, 126, 78, 28, PAL.sub, 10)
-local diffBtn    = mkBtn("DIFF SS",  253, 126, 74, 28, PAL.sub, 10)
-local testBtn    = mkBtn("TEST " .. tostring(AP.SELF_TEST_TOTAL),  332, 126, 76, 28, PAL.sub, 10)
-
--- Thanh trang thai 22px (5 trang thai ro rang)
-local statusBox = mk("Frame", main, { Position = UDim2.fromOffset(8, 160), Size = UDim2.new(1, -16, 0, 22), BackgroundColor3 = PAL.panel, BorderSizePixel = 0 })
-mk("UICorner", statusBox, { CornerRadius = UDim.new(0, 6) })
-local statusLbl = mk("TextLabel", statusBox, { Text = "[NO_SAMPLES] Ready RUM SCANxGPT.", Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -16, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = PAL.muted, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd })
-
-local STATE_COLORS = {
-    NO_SAMPLES = PAL.muted,
-    RUNNING = PAL.amber,
-    STOPPED = PAL.amber,
-    ERROR = PAL.red,
-    COMPLETED = PAL.accent,
-}
-local function syncPillAppearance()
-    if AP.closed then return end
-    if REC.active then
-        pill.Text = "REC"; pill.BackgroundColor3 = PAL.red
-    elseif AP.busy or FUZZ.running then
-        pill.Text = "RUN"; pill.BackgroundColor3 = PAL.amber
+function Hub:SetProgress(pct,title,desc,badge,waiting)
+    pct=math.clamp(math.floor(tonumber(pct) or 0),0,100)
+    pctLbl.Text=tostring(pct).."%";progFill.Size=UDim2.new(pct/100,0,1,0);miniFill.Size=progFill.Size
+    local col=waiting and PAL.blueStroke or PAL.accentGreen
+    progFill.BackgroundColor3=col;miniFill.BackgroundColor3=col;dot.BackgroundColor3=waiting and PAL.blueSoft or PAL.greenSoft
+    if title then heroTitle.Text=title end;if desc then heroDesc.Text=desc end;if badge then badgeLbl.Text=badge end
+    badgeLbl.TextColor3=waiting and PAL.blueSoft or PAL.greenSoft
+    local phase=AP.runState.phase;local busy=AP.runState.state=="RUNNING" and phase~="PLAYTEST"
+    miniLabel.Text=(busy and phase or (REC.active and "REC" or "V3.9.6")).." "..pct.."%"
+end
+function Hub:SetStats(outN,inN,verN,srcN,datN,wldN,gcN)
+    local ok,kb=pcall(collectgarbage,"count")
+    local ram=ok and type(kb)=="number" and string.format("%.1f",kb/1024) or "--"
+    statsLabel.Text=("OUT:%d IN:%d\nVER:%d\nSRC:%d DAT:%d\nWLD:%d GC:%d\nRAM:%s MB"):format(outN,inN,verN,srcN,datN,wldN,gcN,ram)
+end
+Hub:SetStepState("rec","primary","NEXT")
+Hub:SetStepState("scan","idle","WAIT")
+Hub:SetStepState("fuzz","idle","OPT")
+Hub:SetStepState("exp","idle","PACK")
+-- Optional Anti-AFK: use the input pulse from the supplied proposal without
+-- disabling or modifying other Idled connections. API acceptance is not proof
+-- of avoiding a server disconnect. Own connections and timer are cleaned up.
+local AntiAFK={enabled=false,generation=0,conn=nil,thread=nil,attempts=0,accepted=0,lastError=nil}
+AP.AntiAFK=AntiAFK
+local function pulseIdle(generation)
+    if AP.closed or not AntiAFK.enabled or generation~=AntiAFK.generation then return end
+    AntiAFK.attempts=AntiAFK.attempts+1
+    local ok,err=pcall(function()
+        local vu=game:GetService("VirtualUser")
+        vu:CaptureController()
+        vu:ClickButton2(Vector2.new(0,0))
+    end)
+    if ok then
+        AntiAFK.accepted=AntiAFK.accepted+1;AntiAFK.lastError=nil
+        logMsg("INFO","Anti-AFK input accepted; session outcome not verified.")
     else
-        pill.Text = "V3.4"; pill.BackgroundColor3 = PAL.green
+        AntiAFK.lastError=tostring(err)
+        idleBtn.Text="AFK: ERR"
+        idleBtn.BackgroundColor3=PAL.bgSurface
+        logMsg("WARN","Anti-AFK input unavailable: "..tostring(err))
     end
 end
-onRunStateUi = function(rs)
-    if AP.closed then return end
-    statusLbl.TextColor3 = STATE_COLORS[rs.state] or PAL.text
-    statusLbl.Text = tostring(rs.tag or "") .. " " .. tostring(rs.detail or "")
-    syncPillAppearance()
+function AntiAFK.stop()
+    AntiAFK.enabled=false;AntiAFK.generation=AntiAFK.generation+1
+    if AntiAFK.conn then pcall(function() AntiAFK.conn:Disconnect() end);AntiAFK.conn=nil end
+    if AntiAFK.thread and type(task.cancel)=="function" then pcall(task.cancel,AntiAFK.thread) end
+    AntiAFK.thread=nil
+    if not AP.closed then idleBtn.Text="AFK: OFF";idleBtn.BackgroundColor3=PAL.bgSurface end
 end
-
--- Khung log cuon co the an/hien bang nut LOG:ON / LOG:OFF
-local logFrame = mk("ScrollingFrame", main, { Visible = logExpanded, Position = UDim2.fromOffset(8, 188), Size = UDim2.new(1, -16, 1, -196), BackgroundColor3 = PAL.panel, BorderSizePixel = 0, ScrollBarThickness = 4, ScrollingDirection = Enum.ScrollingDirection.Y, AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.fromOffset(0, 0) })
-mk("UICorner", logFrame, { CornerRadius = UDim.new(0, 7) })
-mk("UIPadding", logFrame, { PaddingTop = UDim.new(0, 5), PaddingBottom = UDim.new(0, 5), PaddingLeft = UDim.new(0, 7), PaddingRight = UDim.new(0, 7) })
-mk("UIListLayout", logFrame, { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) })
-
+function AntiAFK.start()
+    if AP.closed or AntiAFK.enabled then return end
+    AntiAFK.enabled=true;AntiAFK.generation=AntiAFK.generation+1
+    local generation=AntiAFK.generation
+    local ok,c=pcall(function() return LocalPlayer.Idled:Connect(function() pulseIdle(generation) end) end)
+    if ok then AntiAFK.conn=c end
+    idleBtn.Text="AFK: ON";idleBtn.BackgroundColor3=PAL.accentGreen
+    AntiAFK.thread=task.spawn(function()
+        while AntiAFK.enabled and not AP.closed and generation==AntiAFK.generation do
+            task.wait(720)
+            if generation~=AntiAFK.generation or AP.closed or not AntiAFK.enabled then return end
+            pulseIdle(generation)
+        end
+    end)
+end
+addConn(idleBtn.Activated,function() if AntiAFK.enabled then AntiAFK.stop() else AntiAFK.start() end end)
 local logOrder = 0
 local uiLogLabels = {}
-AP.UI = { root = sg, main = main, pill = pill, expBtn = expBtn, statusLbl = statusLbl, scale = mainScale }
+AP.UI = { root = sg, main = main, pill = pill, expBtn = cards.exp.card, statusLbl = heroTitle, scale = mainScale, hub = Hub }
 onLogUi = function(entry)
     if AP.closed then return end
     logOrder = logOrder + 1
@@ -8967,23 +10104,45 @@ onLogUi = function(entry)
     end
 end
 
-addConn(logToggleBtn.MouseButton1Click, function()
-    logExpanded = not logExpanded
-    logFrame.Visible = logExpanded
-    main.Size = UDim2.fromOffset(BASE_W, logExpanded and FULL_H or COMPACT_H)
-    logToggleBtn.Text = logExpanded and "LOG:ON" or "LOG:OFF"
-    logToggleBtn.BackgroundColor3 = logExpanded and PAL.blue or PAL.sub
-    AP.UiSettings.logExpanded = logExpanded
-    AP.saveUiSettings()
-    updateResponsiveScale()
+local phaseIds={PLAYTEST="rec",SCAN="scan",FUZZ="fuzz",EXPORT="exp"}
+local function renderState(rs)
+    if AP.closed or not rs then return end
+    local id=phaseIds[rs.phase]
+    if id then
+        local state=rs.state
+        if state=="RUNNING" then Hub:SetStepState(id,"running",id=="rec" and "LIVE" or "RUN")
+        elseif state=="COMPLETED" then Hub:SetStepState(id,"done","DONE")
+        elseif state=="ERROR" then Hub:SetStepState(id,"error","ERR")
+        elseif state=="NO_SAMPLES" then Hub:SetStepState(id,id=="rec" and "primary" or "idle","EMPTY")
+        elseif state=="STOPPED" then
+            if id=="rec" and (#REC.events>0 or SPY.stats.outCalls>0) then
+                Hub:SetStepState(id,"done","REC OK");Hub:SetStepState("scan","primary","NEXT")
+            else Hub:SetStepState(id,"idle","STOP") end
+        end
+        if id=="scan" and state=="COMPLETED" then Hub:SetStepState("exp","primary","NEXT") end
+    end
+    Hub:SetProgress(AP.computePlaytestProgress().pct,rs.phase.." / "..rs.state,rs.detail,({NO_SAMPLES="READY",COMPLETED="DONE",RUNNING="RUN",STOPPED="STOP",ERROR="ERR"})[rs.state] or rs.state,rs.state=="RUNNING")
+end
+onRunStateUi=renderState
+onPlaytestProgressUi=function(pg)
+    if AP.closed or not pg then return end
+    local rs=AP.runState
+    if (rs.phase~="PLAYTEST" and rs.phase~="IDLE") or (rs.phase=="PLAYTEST" and not REC.active and rs.state~="RUNNING") then
+        Hub:SetProgress(pg.pct,nil,nil,nil,rs.state=="RUNNING");return
+    end
+    if pg.stage=="WAITING" then Hub:SetProgress(pg.pct,nil,"Waiting for action outcome...","WAIT",true)
+    elseif pg.stage=="DONE" then Hub:SetProgress(pg.pct,nil,tostring(pg.outcomeTag or "OBSERVED").." / "..tostring(pg.actionLabel),"REC",false)
+    else Hub:SetProgress(pg.pct,nil,pg.nextHint,REC.active and "REC" or "READY",false) end
+end
+addConn(logToggleBtn.Activated,function()
+    logExpanded=not logExpanded;logFrame.Visible=logExpanded;main.Size=UDim2.fromOffset(W,logExpanded and FULL or COMPACT)
+    logToggleBtn.Text=logExpanded and "LOG: ON" or "LOG: OFF";AP.UiSettings.logExpanded=logExpanded;AP.saveUiSettings();updateResponsiveScale()
 end)
-
-addConn(minBtn.MouseButton1Click, function() main.Visible = false; pill.Visible = true; syncPillAppearance() end)
-
+addConn(minBtn.Activated,function() main.Visible=false;pill.Visible=true end)
 function AP.cleanup()
     if AP.closed then return end
     AP.closed = true; FUZZ.emergencyStop = true
-    pcall(REC.stop); pcall(SPY.stop); pcall(SOS.save)
+    pcall(AntiAFK.stop); pcall(REC.stop); pcall(SPY.stop); pcall(SOS.save)
     AP.stopUiTasks()
     AP.saveUiSettings()
     AP.uiCleanupReport = { disconnected = 0, disconnectFailed = 0, uiDestroyed = false }
@@ -8993,56 +10152,58 @@ function AP.cleanup()
         AP.uiCleanupReport[key] = AP.uiCleanupReport[key] + 1
     end
     table.clear(AP.connections)
-    onLogUi = nil; onRunStateUi = nil
+    onLogUi = nil; onRunStateUi = nil; onPlaytestProgressUi = nil
     local ok = pcall(function() sg:Destroy() end)
     AP.uiCleanupReport.uiDestroyed = ok
     table.clear(uiLogLabels)
     AP.UI = nil; AP.uiRoot = nil
 end
 pcall(function() if type(getgenv) == "function" then getgenv().RUMAutoProClose = AP.cleanup end end)
-addConn(closeBtn.MouseButton1Click, AP.cleanup)
+addConn(closeBtn.Activated, AP.cleanup)
 
-addConn(recBtn.MouseButton1Click, function()
+addConn(cards.rec.card.Activated, function()
     if REC.active then
-        REC.stop(); recBtn.Text = "1. REC"; recBtn.BackgroundColor3 = PAL.blue
+        REC.stop(); cards.rec.title.Text = "1. REC Playtest"
         if #REC.events == 0 and SPY.stats.outCalls == 0 then
             AP.setRunState("NO_SAMPLES", "PLAYTEST", "Da dung ghi Playtest (chua co mau nao).")
         else
             AP.setRunState("STOPPED", "PLAYTEST", ("Dung ghi (%d su kien, %d Remote out)."):format(#REC.events, SPY.stats.outCalls))
         end
     else
-        REC.start(); recBtn.Text = "STOP REC"; recBtn.BackgroundColor3 = PAL.red
+        REC.start(); cards.rec.title.Text = "STOP REC"
         AP.setRunState("RUNNING", "PLAYTEST", "Dang ghi Playtest... Bam '-' de thu gon choi cho thoang!")
     end
-    syncPillAppearance()
+    
 end)
 
-addConn(scanBtn.MouseButton1Click, function()
-    if AP.busy then return end
+addConn(cards.scan.card.Activated, function()
+    if AP.closed or AP.busy or FUZZ.running then return end
     task.spawn(function()
-        scanBtn.Text = "SCAN..."; syncPillAppearance()
+        cards.scan.title.Text = "SCAN..."; 
         AP.setRunState("RUNNING", "SCAN", "Dang quet Source, Data, GC, World & UI...")
         local okScan, errScan = AP.scanAll(function(msg) AP.setRunState("RUNNING", "SCAN", msg) end)
+        if AP.closed then return end
         if okScan then
             AP.setRunState("COMPLETED", "SCAN", "Scan done! Tap 3. FUZZ or 4. EXPORT.")
         else
             AP.setRunState("ERROR", "SCAN", "Quet loi: " .. tostring(errScan))
         end
-        scanBtn.Text = "2. SCAN"; syncPillAppearance()
+        cards.scan.title.Text = "2. SCAN All"; 
     end)
 end)
 
-addConn(fuzzBtn.MouseButton1Click, function()
+addConn(cards.fuzz.card.Activated, function()
     if FUZZ.running then
         FUZZ.emergencyStop = true
         AP.setRunState("STOPPED", "FUZZ", "Da gui lenh DUNG KHAN CAP Fuzz!")
         return
     end
-    if AP.busy then return end
+    if AP.closed or AP.busy or FUZZ.running then return end
     task.spawn(function()
-        fuzzBtn.Text = "STOP!"; fuzzBtn.BackgroundColor3 = PAL.red; syncPillAppearance()
+        cards.fuzz.title.Text = "STOP FUZZ"; 
         AP.setRunState("RUNNING", "FUZZ", "Dang chay Fuzz + Rate-Limit Test...")
         local okFuzz, reason, st = FUZZ.runAll(function(msg) AP.setRunState("RUNNING", "FUZZ", msg) end)
+        if AP.closed then return end
         local fm = FUZZ.getFuzzMetrics()
         if okFuzz then
             AP.setRunState("COMPLETED", "FUZZ", ("Fuzz xong %d/%d Rem (%d ca: %d OK, %d Fail)."):format(
@@ -9055,87 +10216,81 @@ addConn(fuzzBtn.MouseButton1Click, function()
         else
             AP.setRunState("ERROR", "FUZZ", "Fuzz loi: " .. tostring(reason))
         end
-        fuzzBtn.Text = "3. FUZZ"; fuzzBtn.BackgroundColor3 = PAL.purple; syncPillAppearance()
+        cards.fuzz.title.Text = "3. FUZZ & Rate"; 
     end)
 end)
 
-addConn(expBtn.MouseButton1Click, function()
-    if AP.busy or FUZZ.running then return end
+addConn(cards.exp.card.Activated, function()
+    if AP.closed or AP.busy or FUZZ.running then return end
     task.spawn(function()
-        expBtn.Text = "EXPORT..."; expBtn.BackgroundColor3 = PAL.amber; syncPillAppearance()
+        cards.exp.title.Text = "EXPORT..."; 
         AP.setRunState("RUNNING", "EXPORT", "Exporting 27 AI files + JSONL Audit + E2E Trace...")
         local ok, dir, _, valRep = AP.exportAll()
+        if AP.closed then return end
         if ok then
-            expBtn.BackgroundColor3 = PAL.green
+
             AP.setRunState("COMPLETED", "EXPORT", "PASS! Copy duong dan: " .. tostring(dir))
         elseif valRep and valRep.verdict == "PASS_READABLE_NO_HASH" then
-            expBtn.BackgroundColor3 = PAL.amber
+
             AP.setRunState("COMPLETED", "EXPORT", ("Doc OK (%d tep chua co hash) -> 21_EXPORT_VALIDATION.json"):format(
                 valRep.readableNoHashCount or 0))
         elseif valRep and valRep.verdict == "PASS_WITH_TRACE_DOWNGRADE" then
-            expBtn.BackgroundColor3 = PAL.amber
+
             local lostN = valRep.effectiveLostCount or (valRep.traceAudit and valRep.traceAudit.downgradedCount) or 0
             local det = valRep.sequenceMismatchDetail and (" [" .. valRep.sequenceMismatchDetail .. "]") or ""
             AP.setRunState("ERROR", "EXPORT", ("HASH PASS NHUNG MAT SU KIEN (%d)%s -> 24_E2E_TRACE_RECONCILIATION.json"):format(lostN, det))
         elseif valRep and valRep.hashPassButJsonlCorrupt then
-            expBtn.BackgroundColor3 = PAL.red
+
             AP.setRunState("ERROR", "EXPORT", (".JSONL CO DONG LOI (%d tep) -> 21_EXPORT_VALIDATION.json"):format(
                 #(valRep.invalidJsonl or {})))
         else
-            expBtn.BackgroundColor3 = PAL.red
+
             AP.setRunState("ERROR", "EXPORT", ("Validator=%s | Xem 21_EXPORT_VALIDATION.json"):format(tostring(valRep and valRep.verdict or "ERR")))
         end
-        expBtn.Text = "4. EXPORT"; syncPillAppearance()
+        cards.exp.title.Text = "4. EXPORT Pack"; 
     end)
 end)
 
-addConn(modeBtn.MouseButton1Click, function()
+addConn(modeBtn.Activated, function()
     if SPY.burstMode == "preserve_all" then SPY.burstMode = "smart_coalesce"; modeBtn.Text = "LOG: MERGE"
     else SPY.burstMode = "preserve_all"; modeBtn.Text = "LOG: ALL" end
     logMsg("INFO", "Che do gop cum log capture (captureBurstCoalesceMode): " .. SPY.burstMode)
 end)
 
-addConn(compactBtn.MouseButton1Click, function()
-    if AP.busy then return end
-    task.spawn(function()
-        AP.setRunState("RUNNING", "COMPACT", "Dang xuat Compact AI JSON...")
-        local res, doc = AP.exportCompact()
-        if res.status == "FAILED" then
-            AP.setRunState("ERROR", "COMPACT", "Loi Compact AI: " .. tostring(res.error))
-        elseif doc.remotesCount == 0 then
-            AP.setRunState("NO_SAMPLES", "COMPACT", "Compact AI 0 remotes (chua co mau).")
-        else
-            AP.setRunState("COMPLETED", "COMPACT", ("Compact OK: %d rem (%.1f KB)"):format(doc.remotesCount, (tonumber(res.bytes) or 0) / 1024))
+addConn(sweepBtn.Activated, function()
+    AP.runUiTask("map_sweep", function(valid)
+        FUZZ.emergencyStop = false
+        AP.setRunState("RUNNING", "SWEEP", "Dang quet stream cac khu vuc map...")
+        local rep = WORLD.sweepMapStream({}, function(msg)
+            if valid() then AP.setRunState("RUNNING", "SWEEP", msg) end
+        end)
+        if valid() then
+            local st = (rep.status == "NO_TARGETS") and "NO_SAMPLES" or ((rep.status == "STOPPED") and "STOPPED" or "COMPLETED")
+            AP.setRunState(st, "SWEEP", ("Map Sweep: %d/%d khu vuc."):format(rep.sweptPoints or 0, rep.totalTargets or 0))
         end
     end)
 end)
 
-addConn(diffBtn.MouseButton1Click, function()
-    task.spawn(function()
-        AP.setRunState("RUNNING", "DIFF", "Dang so sanh session truoc...")
-        local rs = select(1, buildRemoteSummaryAndStarter())
-        local d = SOS.compareWithPrevious(rs)
-        if d.status == "FIRST_SESSION_BASELINE" then
-            AP.setRunState("NO_SAMPLES", "DIFF", "Session dau tien (chua co ban cu de so sanh).")
-            logMsg("INFO", "Multi-session diff: chua co baseline session truoc.")
-        elseif d.status == "PREVIOUS_UNREADABLE" then
-            AP.setRunState("ERROR", "DIFF", "Khong doc duoc session cu: " .. tostring(d.error))
-            logMsg("WARN", tostring(d.error))
-        else
-            local msg = ("Diff vs %s: +%d moi, -%d xoa, %d doi seed"):format(
-                tostring(d.baselineSession), #(d.newRemotes or {}), #(d.removedRemotes or {}), #(d.changedSeeds or {}))
-            AP.setRunState("COMPLETED", "DIFF", msg)
-            logMsg(d.hasChanges and "WARN" or "INFO", msg)
+addConn(probeBtn.Activated, function()
+    AP.runUiTask("ui_probe", function(valid)
+        FUZZ.emergencyStop = false
+        AP.setRunState("RUNNING", "PROBE", "Dang tu dong bam thu cac nut phu an toan...")
+        local rep = UI_MAP.autoProbeSafeButtons({}, function(msg)
+            if valid() then AP.setRunState("RUNNING", "PROBE", msg) end
+        end)
+        if valid() then
+            local st = (rep.status == "NO_CANDIDATES") and "NO_SAMPLES" or ((rep.status == "STOPPED") and "STOPPED" or "COMPLETED")
+            AP.setRunState(st, "PROBE", ("UI Probe: %d/%d nut an toan."):format(rep.probedCount or 0, rep.totalCandidates or 0))
         end
     end)
 end)
 
-addConn(fireBtn.MouseButton1Click, function()
+addConn(fireBtn.Activated, function()
     task.spawn(function()
         AP.setRunState("RUNNING", "FIRE", "Tim Prompt/Click/Touch trong 45 studs...")
         local ok, info = WORLD.fireNearestInteractable(45)
         if ok then
-            AP.setRunState("COMPLETED", "FIRE", "Da kich hoat: " .. tostring(info):match("([^%.]+)$"))
+            AP.setRunState("COMPLETED", "FIRE", "Da kich hoat: " .. (tostring(info):match("([^%.]+)$") or tostring(info)))
         elseif info == "none_in_range" then
             AP.setRunState("NO_SAMPLES", "FIRE", "Khong co Prompt/Click/Touch trong 45 studs.")
         else
@@ -9144,30 +10299,29 @@ addConn(fireBtn.MouseButton1Click, function()
     end)
 end)
 
-addConn(testBtn.MouseButton1Click, function()
-    AP.setRunState("RUNNING", "SELFTEST", ("Running %d isolated self-tests..."):format(AP.SELF_TEST_TOTAL))
-    local p, f = AP.runSelfTests()
-    AP.setRunState((f == 0) and "COMPLETED" or "ERROR", "SELFTEST", ("Self-Test: %d PASS / %d FAIL"):format(p, f))
+addConn(testBtn.Activated, function()
+    AP.runUiTask("selftest", function(valid)
+        AP.setRunState("RUNNING", "SELFTEST", ("Running %d isolated self-tests..."):format(AP.SELF_TEST_TOTAL))
+        task.wait()
+        local p, f = AP.runSelfTests()
+        if valid() then
+            AP.setRunState((f == 0) and "COMPLETED" or "ERROR", "SELFTEST", ("Self-Test: %d PASS / %d FAIL"):format(p, f))
+        end
+    end)
 end)
 
-AP.runUiTask("hud_stats", function(valid)
+AP.runUiTask("hud_stats",function(valid)
     while valid() do
-        local okM, kb = pcall(collectgarbage, "count")
-        local mb = (okM and type(kb) == "number") and U.round(kb / 1024, 1) or 0
-        local fm = FUZZ.getFuzzMetrics()
-        statLbl1.Text = ("Rem: %d out | %d in | Fuzz: %d (%d OK) | Rate: %d"):format(
-            SPY.stats.outCalls, SPY.stats.inEvents, fm.casesRun, fm.confirmedSuccess, U.count(FUZZ.burstResults))
-        local wCnt = WORLD.lastReport and (WORLD.lastReport.counts.npcs + WORLD.lastReport.counts.prompts + WORLD.lastReport.counts.touchPads) or 0
-        local gCnt = GC_SCAN.lastReport and GC_SCAN.lastReport.gcLiveDataTablesCount or 0
-        statLbl2.Text = ("Src: %d | Data: %d | GC: %d | World: %d | RAM: %.1fMB"):format(
-            SRC.stats.decompiled + SRC.stats.fallbackConstants, DATA_MOD.stats.extracted, gCnt, wCnt, mb)
-        syncPillAppearance()
+        local counts=WORLD.lastReport and WORLD.lastReport.counts or {}
+        local w=(tonumber(counts.npcs) or 0)+(tonumber(counts.prompts) or 0)+(tonumber(counts.touchPads) or 0)
+        Hub:SetStats(SPY.stats.outCalls,SPY.stats.inEvents,#AP.getVerifiedStateChanges(),SRC.stats.decompiled+SRC.stats.fallbackConstants,DATA_MOD.stats.extracted,w,(GC_SCAN.lastReport and GC_SCAN.lastReport.gcLiveDataTablesCount) or 0)
+        if AP.playtestProgress.stage~="WAITING" or os.clock()-(AP.playtestProgress.updatedAt or 0)>1.5 then AP.notifyPlaytestAction("IDLE","",nil) end
         task.wait(1.5)
     end
 end)
-
+AntiAFK.start()
 local okSpy, errSpy = pcall(SPY.start)
-if not okSpy then
+if not okSpy or not SPY.enabled then
     AP.setRunState("ERROR", "BOOT", "SPY.start loi: " .. tostring(errSpy))
     logMsg("ERROR", "SPY.start loi: " .. tostring(errSpy))
 else
@@ -9179,7 +10333,9 @@ else
         local pN = (okZ and zc == 1 and 1 or 0) + (okH and 1 or 0) + (okS and 1 or 0)
         AP.lastSelfTestReport = { status = (pN == 3) and "SMOKE_PASS_3_OF_3" or "SMOKE_FAIL", executedAtUtc = U.utc(), total = AP.SELF_TEST_TOTAL, executed = 3, pass = pN, fail = 3 - pN, scope = "BOOT_SMOKE_ONLY", results = {} }
     end)
-    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM SCANxGPT V3.4.1.")
+    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V3.9.6 Obsidian.")
 end
-logMsg("INFO", ("RUM SCANxGPT V3.4.1 ready! UI=%s | Exec=%s | Dir=%s"):format(
+logMsg("INFO", ("RUM AutoPro x SCANxGPT V3.9.6 Obsidian ready! UI=%s | Exec=%s | Dir=%s"):format(
     tostring(AP.UI_CONTAINER_KIND), tostring(AP.executorCaps and AP.executorCaps.executor or "?"), tostring(FS.ensureDir())))
+
+end
