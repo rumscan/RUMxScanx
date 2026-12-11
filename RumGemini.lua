@@ -1,5 +1,5 @@
 -- =====================================================================
--- RUM AUTO PRO x SCANxGPT V3.9.0 HARDENED (Bugfix ServerPush Summary/Graph + Nested-Arg Input Miner + Local-Window Precondition Miner)
+-- RUM AUTO PRO x SCANxGPT V3.9.5 PROGRESS (Bugfix ServerPush Summary/Graph + Nested-Arg Input Miner + Local-Window Precondition Miner)
 -- Unified master build combining:
 --   * GPT V3.4 Standard Base: UTF-8 multi-byte safeJsonText, persisted UiSettings,
 --     generation-tracked UiTasks lifecycle, clean teardown report, buffer cleanup
