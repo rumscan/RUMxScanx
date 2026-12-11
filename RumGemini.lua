@@ -196,7 +196,7 @@ do
 end
 
 local AP = {
-    VERSION = "3.9.0-hardened",
+    VERSION = "3.9.3-capture-fix",
     SELF_TEST_TOTAL = 82,
     PLACE_ID = game.PlaceId,
     PLACE_VERSION = (function() local ok, v = pcall(function() return game.PlaceVersion end); return ok and tonumber(v) or 0 end)(),
@@ -592,9 +592,9 @@ function FS.writeVerified(filename, text, opts)
     local backend = opts.backend
     local fullPath = opts.fullPath or FS.pathFor(filename)
     text = opts.noRedact and tostring(text or "") or U.redact(tostring(text or ""))
-    local writeFn = (backend and backend.write) or writefile
-    local appendFn = (backend and backend.append) or appendfile
-    local readFn = (backend and backend.read) or readfile
+    local writeFn = (backend ~= nil) and backend.write or writefile
+    local appendFn = (backend ~= nil) and backend.append or appendfile
+    local readFn = (backend ~= nil) and backend.read or readfile
     if type(writeFn) ~= "function" then
         return { file = fullPath, name = filename, role = opts.role or "data", status = "FAILED", verifyMethod = "write_error", error = "writefile_unavailable", bytes = #text }
     end
@@ -764,10 +764,14 @@ function FS.newSpill(filePath, opts)
         if not sp.enabled then return false end
         local line = U.jenc(rec)
         if not line then return false end
-        if sp.pending() >= sp.queueMax then sp.flush(6) end
+        if sp.pending() >= sp.queueMax then
+            if type(task) == "table" and type(task.defer) == "function" then task.defer(sp.flush, 6) else sp.flush(6) end
+        end
         if sp.pending() >= sp.queueMax then sp.dropped = sp.dropped + 1; if type(opts.onDrop) == "function" then pcall(opts.onDrop, "queue_full") end; return false end
         sp.q[#sp.q + 1] = U.redact(line)
-        if sp.pending() >= sp.batch then sp.flush(2) end
+        if sp.pending() >= sp.batch then
+            if type(task) == "table" and type(task.defer) == "function" then task.defer(sp.flush, 2) else sp.flush(2) end
+        end
         return true
     end
     function sp.freezeAndRotate(nextLivePath)
@@ -907,8 +911,7 @@ function AP.evaluateCoreReadinessContract(r, allCalls)
     local hasPreconditions = (rulesN > 0) or (succN >= 1 and failN >= 1) or (succN >= 2)
 
     local diffKeysN = U.count(r.stateDiffKeys)
-    local ramRef = (AP.State and AP.State.ramDataRef) or nil
-    local hasStateData = (diffKeysN > 0) or (type(ramRef) == "table" and next(ramRef) ~= nil)
+    local hasStateData = (diffKeysN > 0)
 
     local hasOutcome = (r.hasVerifiedPositive == true) or (r.hasVerifiedStateDiff == true) or (r.claimStatusObserved == true) or (r.actualRewardObserved == true) or (r.hasFailureSignals == true)
 
@@ -2569,9 +2572,10 @@ local function getCallingScriptPath()
     return nil
 end
 
-local spyRecording = false
+local spyRecThreads = setmetatable({}, { __mode = "k" })
 local function recordOutgoing(method, via, remote, ...)
-    if spyRecording then SPY.stats.skippedByReentry = SPY.stats.skippedByReentry + 1; return nil end
+    local co = coroutine.running()
+    if co and spyRecThreads[co] then SPY.stats.skippedByReentry = SPY.stats.skippedByReentry + 1; return nil end
     if SPY.fuzzBusy then SPY.stats.skippedByFuzzBusy = SPY.stats.skippedByFuzzBusy + 1; return nil end
     if not SPY.enabled or AP.closed then return nil end
     if typeof(remote) ~= "Instance" then return nil end
@@ -2581,7 +2585,7 @@ local function recordOutgoing(method, via, remote, ...)
         return nil
     end
 
-    spyRecording = true
+    if co then spyRecThreads[co] = true end
     local tHook0 = os.clock()
     local rawArgs = table.pack(...)
     local created = nil
@@ -2818,7 +2822,7 @@ local function recordOutgoing(method, via, remote, ...)
         end
     end)
     if not ok then SPY.stats.errors = SPY.stats.errors + 1 end
-    spyRecording = false
+    if co then spyRecThreads[co] = nil end
     PERF.recordHookMs((os.clock() - tHook0) * 1000)
     return created
 end
@@ -5799,7 +5803,7 @@ function AP.validateExport(opts)
         if okL and type(diskFiles) == "table" then
             for _, df in ipairs(diskFiles) do
                 local bn = normName(df)
-                if not expectedNorm[bn] then report.orphanFiles[#report.orphanFiles + 1] = bn end
+                if not expectedNorm[bn] and bn:sub(-4):lower() ~= ".zip" then report.orphanFiles[#report.orphanFiles + 1] = bn end
             end
         else report.orphanCheckSkipped = true end
     else report.orphanCheckSkipped = true end
@@ -7521,6 +7525,7 @@ do
                         local ed = edges[ek]
                         if not ed then ed = { sourceKind = lastAct.kind, sourcePath = lastAct.path, sourceLabel = lastAct.label, panel = path, count = 0 }; edges[ek] = ed end
                         ed.count = ed.count + 1
+                        lastAct = nil
                     end
                     if #others == 0 then p.standalone = p.standalone + 1
                     else pending[#pending + 1] = { panel = p, others = others, t = t, replaced = false } end
@@ -8993,7 +8998,7 @@ function AP.runSelfTests()
         end },
         { "24. P0-2 Source Coverage report computes pct accurately", function()
             local rep = SRC.getCoverageReport()
-            return (rep.schema == "RUM_SOURCE_COVERAGE_V1" and type(rep.coveragePct) == "number" and type(rep.byReason) == "table"), tostring(rep.coveragePct)
+            return (rep.schema == "RUM_SOURCE_COVERAGE_V2" and type(rep.coveragePct) == "number" and type(rep.byReason) == "table"), tostring(rep.schema)
         end },
         { "25. Feature 10 Module Safety Audit blocks HIGH/UNSAFE patterns", function()
             local fakeKey = "ReplicatedStorage.TestUnsafe|ModuleScript"
@@ -9447,7 +9452,9 @@ function AP.runSelfTests()
         return (snap.totalItems >= 2 and snap.equippedPetsCount >= 1 and snap.equippedPets[1].name == "DragonPet"), tostring(snap.totalItems) .. "|" .. tostring(snap.equippedPetsCount)
     end }
     tests[#tests + 1] = { "69. V3.6 Knowledge 12-Fields recognizes 0-arg calls as valid NO_ARGS_REQUIRED input schema", function()
+        local prevMap = SRC.codeMap; SRC.codeMap = {}
         local kn = AP.Knowledge.build12FieldProfiles({ { name = "ClaimAll", remote = "RS.ClaimAll", callsOut = 2, eventsIn = 0, parameters = { params = {}, replayableExact = true }, sampleCalls = { { method = "FireServer", argsN = 0, argsLuau = "{}" } } } }, nil, nil, nil, nil, nil)
+        SRC.codeMap = prevMap
         local p = kn.profiles[1]
         return (p ~= nil and type(p["03_Input"]) == "table" and p["03_Input"].kind == "NO_ARGS_REQUIRED"), tostring(p and p["03_Input"])
     end }
@@ -9531,23 +9538,31 @@ function AP.runSelfTests()
         return (foundPush and eg.edgesCount >= 2), tostring(foundPush) .. "|" .. tostring(eg.edgesCount)
     end }
     tests[#tests + 1] = { "82. V3.9 Knowledge 04_Output exposes serverPushLinkedCount when server push ACK is linked", function()
+        local prevMap = SRC.codeMap; SRC.codeMap = {}
         local kn = AP.Knowledge.build12FieldProfiles({ { name = "Spin", remote = "RS.Spin", callsOut = 1, eventsIn = 0, serverPushLinkedCount = 2 } }, nil, nil, nil, nil, nil)
+        SRC.codeMap = prevMap
         local p = kn.profiles[1]
         return (p ~= nil and type(p["04_Output"]) == "table" and p["04_Output"].serverPushLinkedCount == 2), tostring(p and p["04_Output"] and p["04_Output"].serverPushLinkedCount)
     end }
     local pass, fail, results = 0, 0, {}
-    for _, tc in ipairs(tests) do
+    local totalN = #tests
+    for idx, tc in ipairs(tests) do
+        if AP.closed then break end
         local ok, res, note = pcall(tc[2])
         if ok and res == true then
             pass = pass + 1
             results[#results + 1] = { name = tc[1], status = "PASS" }
-            logMsg("INFO", "[PASS] " .. tc[1])
         else
             fail = fail + 1
             results[#results + 1] = { name = tc[1], status = "FAIL", detail = tostring(ok and note or res) }
             logMsg("ERROR", "[FAIL] " .. tc[1] .. " -> " .. tostring(ok and note or res))
         end
+        if idx % 4 == 0 then
+            AP.setRunState("RUNNING", "SELFTEST", ("Self-Test %d/%d (%d PASS, %d FAIL)..."):format(idx, totalN, pass, fail))
+            task.wait()
+        end
     end
+    logMsg(fail == 0 and "INFO" or "WARN", ("Self-Test xong: %d PASS / %d FAIL (tong %d)."):format(pass, fail, totalN))
     AP.lastSelfTestReport = {
         status = (fail == 0) and "EXECUTED_PASS" or "EXECUTED_WITH_FAILURES",
         executedAtUtc = U.utc(),
@@ -9641,7 +9656,7 @@ end
 -- Header gon 36px voi 3 nut ngon tay: LOG, -, X
 local hdr = mk("Frame", main, { Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = PAL.panel, BorderSizePixel = 0, Active = true })
 mk("UICorner", hdr, { CornerRadius = UDim.new(0, 10) })
-mk("TextLabel", hdr, { Text = "RUM AUTO PRO x SCANxGPT V3.9", Position = UDim2.fromOffset(10, 4), Size = UDim2.new(1, -138, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = PAL.accent, TextXAlignment = Enum.TextXAlignment.Left })
+mk("TextLabel", hdr, { Text = "RUM AUTO PRO x SCANxGPT V3.9.3", Position = UDim2.fromOffset(10, 4), Size = UDim2.new(1, -138, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = PAL.accent, TextXAlignment = Enum.TextXAlignment.Left })
 mk("TextLabel", hdr, { Text = ("Unified Mobile+PC | UI: %s"):format(tostring(uiContainerKind)), Position = UDim2.fromOffset(10, 20), Size = UDim2.new(1, -138, 0, 13), BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 9, TextColor3 = PAL.muted, TextXAlignment = Enum.TextXAlignment.Left })
 
 local logToggleBtn = mk("TextButton", hdr, { Text = logExpanded and "LOG:ON" or "LOG:OFF", Position = UDim2.new(1, -124, 0, 4), Size = UDim2.fromOffset(52, 28), BackgroundColor3 = logExpanded and PAL.blue or PAL.sub, TextColor3 = PAL.text, Font = Enum.Font.GothamBold, TextSize = 10, BorderSizePixel = 0 })
@@ -9955,9 +9970,14 @@ addConn(fireBtn.MouseButton1Click, function()
 end)
 
 addConn(testBtn.MouseButton1Click, function()
-    AP.setRunState("RUNNING", "SELFTEST", ("Running %d isolated self-tests..."):format(AP.SELF_TEST_TOTAL))
-    local p, f = AP.runSelfTests()
-    AP.setRunState((f == 0) and "COMPLETED" or "ERROR", "SELFTEST", ("Self-Test: %d PASS / %d FAIL"):format(p, f))
+    AP.runUiTask("selftest", function(valid)
+        AP.setRunState("RUNNING", "SELFTEST", ("Running %d isolated self-tests..."):format(AP.SELF_TEST_TOTAL))
+        task.wait()
+        local p, f = AP.runSelfTests()
+        if valid() then
+            AP.setRunState((f == 0) and "COMPLETED" or "ERROR", "SELFTEST", ("Self-Test: %d PASS / %d FAIL"):format(p, f))
+        end
+    end)
 end)
 
 AP.runUiTask("hud_stats", function(valid)
