@@ -1,5 +1,5 @@
 -- =====================================================================
--- RUM AUTO PRO x SCANxGemini V3.9.7 OBSIDIAN UX (Data Integrity Fix: Storage, Isolated Tests, Spill Queue, Validator)
+-- RUM AUTO PRO x SCANxGemini V3.9.8 (Data Integrity Fix: Storage, Isolated Tests, Spill Queue, Validator)
 -- Unified master build combining:
 --   * GPT V3.4 Standard Base: UTF-8 multi-byte safeJsonText, persisted UiSettings,
 --     generation-tracked UiTasks lifecycle, clean teardown report, buffer cleanup
@@ -196,7 +196,7 @@ do
 end
 
 local AP = {
-    VERSION = "3.9.7-data-integrity",
+    VERSION = "3.9.8-ultimate-data",
     SELF_TEST_TOTAL = 85,
     PLACE_ID = game.PlaceId,
     PLACE_VERSION = (function() local ok, v = pcall(function() return game.PlaceVersion end); return ok and tonumber(v) or 0 end)(),
@@ -609,10 +609,13 @@ function FS.writeVerified(filename, text, opts)
         okW, errW = pcall(writeFn, fullPath, text:sub(1, CH))
         if okW then
             local pos = CH + 1
+            local chunksDone = 0
             while pos <= #text do
                 local okA, errA = pcall(appendFn, fullPath, text:sub(pos, pos + CH - 1))
                 if not okA then okW = false; errW = errA; break end
                 pos = pos + CH
+                chunksDone = chunksDone + 1
+                if chunksDone % 4 == 0 and type(task) == "table" and type(task.wait) == "function" then pcall(task.wait) end
             end
         end
     end
@@ -715,7 +718,8 @@ function FS.newSpill(filePath, opts)
     local sp = {
         file = filePath, enabled = false, flushing = false,
         q = {}, qh = 1, queueMax = opts.queueMax or 16000, batch = opts.batch or 400,
-        written = 0, writtenBytes = 0, dropped = 0, failures = 0,
+        maxBytes = opts.maxBytes or (18 * 1024 * 1024),
+        written = 0, writtenBytes = 0, dropped = 0, failures = 0, incomingCapped = 0,
         writeFn = opts.write or writefile, appendFn = opts.append or appendfile,
         flushScheduled = false,
     }
@@ -784,6 +788,10 @@ function FS.newSpill(filePath, opts)
     end
     function sp.push(rec)
         if not sp.enabled then return false end
+        if type(rec) == "table" and rec.k == "in" and sp.writtenBytes >= sp.maxBytes then
+            sp.incomingCapped = (sp.incomingCapped or 0) + 1
+            return false
+        end
         local line = U.jenc(rec)
         if not line then return recordDrop("encode_failed") end
         -- A deferred writer cannot free space until the producer yields.
@@ -1822,22 +1830,30 @@ function SER.inspectBufferDeep(buf)
         local ok32, u32 = pcall(buffer.readu32, buf, 0)
         if ok32 then info.u32le = u32 end
     end
-    local lim = math.min(len - 1, 95)
+    if len >= 4 and type(buffer.readf32) == "function" then
+        local okF, f32 = pcall(buffer.readf32, buf, 0)
+        if okF and f32 == f32 and math.abs(f32) < 1e12 then info.f32le = U.round(f32, 3) end
+    end
+    if len >= 8 and type(buffer.readf64) == "function" then
+        local okD, f64 = pcall(buffer.readf64, buf, 0)
+        if okD and f64 == f64 and math.abs(f64) < 1e15 then info.f64le = U.round(f64, 3) end
+    end
+    local lim = math.min(len - 1, 191)
     local hex, toks, curAsc, printable, uniq, uniqCnt = {}, {}, {}, 0, {}, 0
     for i = 0, lim do
         local okB, b = pcall(buffer.readu8, buf, i)
         if not okB then break end
-        if i < 16 then hex[#hex + 1] = string.format("%02x", b) end
+        if i < 48 then hex[#hex + 1] = string.format("%02x", b) end
         if not uniq[b] then uniq[b] = true; uniqCnt = uniqCnt + 1 end
         if b >= 32 and b <= 126 then printable = printable + 1 end
         if (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 95 or b == 45 then
             curAsc[#curAsc + 1] = string.char(b)
         else
-            if #curAsc >= 3 and #toks < 6 then toks[#toks + 1] = table.concat(curAsc):sub(1, 32) end
+            if #curAsc >= 3 and #toks < 10 then toks[#toks + 1] = table.concat(curAsc):sub(1, 36) end
             curAsc = {}
         end
     end
-    if #curAsc >= 3 and #toks < 6 then toks[#toks + 1] = table.concat(curAsc):sub(1, 32) end
+    if #curAsc >= 3 and #toks < 10 then toks[#toks + 1] = table.concat(curAsc):sub(1, 36) end
     info.headHex = table.concat(hex)
     if #toks > 0 then info.asciiToken = toks[1]; info.asciiTokens = toks end
     local sc = lim + 1
@@ -3006,6 +3022,22 @@ local function recordIncoming(inst, cls, methodLabel, argsPack, retPack)
             end)
             if kCnt >= 6 and hasMoneyOrStat then
                 STATE.bindRamDataTable(t1, "incoming_push:" .. cPath)
+            end
+        end
+        -- V3.9.8 Auto-Noise Throttle: throttle repetitive incoming events (>12/sec per remote+subCmd)
+        SPY._incThrottle = SPY._incThrottle or {}
+        local thKey = cPath .. "|" .. tostring(subCmd or "")
+        local nowClk = os.clock()
+        local th = SPY._incThrottle[thKey]
+        if not th or (nowClk - th.winStart) >= 1.0 then
+            SPY._incThrottle[thKey] = { winStart = nowClk, count = 1 }
+        else
+            th.count = th.count + 1
+            if th.count > 12 then
+                SPY.stats.incomingThrottled = (SPY.stats.incomingThrottled or 0) + 1
+                local r0 = getRemoteStat(cPath, luauPath, cls, methodLabel, inst)
+                r0.eventsIn = r0.eventsIn + 1
+                return
             end
         end
         local ev = { t = tRel, remote = cPath, className = cls, method = methodLabel, subCommand = subCmd, argsN = cloned.n, argsLuau = argsLuau, returnLuau = retLuau }
@@ -5142,6 +5174,19 @@ function GC_SCAN.scanNow()
                                             targetTbl, targetPrefix, hits, cnt = sub, ck, subHits, subCnt
                                             break
                                         end
+                                        -- Level-2 nested check (e.g. Replica.Data.PlayerData)
+                                        for ck2 in next, GC_CONTAINER_KEYS do
+                                            local sub2 = rawget(sub, ck2)
+                                            if type(sub2) == "table" and not seen[sub2] and rawget(sub2, "__rumInternal") ~= true then
+                                                local subHits2, subCnt2 = scoreGcCandidateTable(sub2)
+                                                if subHits2 then
+                                                    seen[sub2] = true
+                                                    targetTbl, targetPrefix, hits, cnt = sub2, ck .. "." .. ck2, subHits2, subCnt2
+                                                    break
+                                                end
+                                            end
+                                        end
+                                        if hits then break end
                                     end
                                 end
                             end)
@@ -5731,10 +5776,16 @@ function AP.buildEvidenceGraph()
             end
             if not linkedOutcome and #chain >= 2 then
                 -- Evidence Validation rule: NEVER equate interaction/trigger with verified success!
-                unverifiedInteractionChains[#unverifiedInteractionChains + 1] = { nodes = chain, remote = e.remote, note = "INTERACTION_ONLY_NO_VERIFIED_OUTCOME" }
+                local uKey = tostring(e.remote) .. "|" .. tostring(e.subCommand or "")
+                if not unverifiedInteractionChains._seen then unverifiedInteractionChains._seen = {} end
+                if not unverifiedInteractionChains._seen[uKey] then
+                    unverifiedInteractionChains._seen[uKey] = true
+                    unverifiedInteractionChains[#unverifiedInteractionChains + 1] = { nodes = chain, remote = e.remote, subCommand = e.subCommand, note = "INTERACTION_ONLY_NO_VERIFIED_OUTCOME" }
+                end
             end
         end
     end
+    unverifiedInteractionChains._seen = nil
     return {
         schema = "RUM_EVIDENCE_GRAPH_V2", capturedAtUtc = U.utc(),
         nodesCount = #nodes, edgesCount = #edges,
@@ -6453,6 +6504,36 @@ function GPA.analyze(remotesSummary)
         }
         ra.coreContract = AP.evaluateCoreReadinessContract(ra, SPY.logs)
         remoteAnalysis[#remoteAnalysis + 1] = ra
+        -- V3.9.8 Router SubCommand Domain Fan-Out (so Remotes.Act subCommands map to their own domains)
+        local subCnt = U.count(r.subCommands)
+        if subCnt >= 2 and (r.callsOut or 0) > 0 then
+            local mappedSubs = {}
+            for scName, scInfo in pairs(r.subCommands or {}) do
+                local sDef = GPA.classifyDomainForText(tostring(scName))
+                if sDef and (not def or sDef.id ~= def.id) and not mappedSubs[sDef.id] then
+                    mappedSubs[sDef.id] = true
+                    local sd = domains[sDef.id]
+                    local subRa = {
+                        remote = r.remote .. "::" .. tostring(scName),
+                        domain = sDef.id, matchedKeyword = tostring(scName),
+                        verifyProfile = sDef.verifyProfile or "standard",
+                        tier = sDef.tier, coreScore = sDef.baseCore + 20,
+                        callsOut = (type(scInfo) == "table" and tonumber(scInfo.calls)) or 1,
+                        eventsIn = 0, callsPerMin = callsPerMin, loopCadence = cadence,
+                        economyRole = econRole, economyKeys = econKeys,
+                        hasVerifiedStateDiff = hasVerified, hasVerifiedPositive = hasVerifiedPositive,
+                        claimStatusObserved = claimStatusObserved, actualRewardObserved = actualRewardObserved,
+                        hasBeforeAfterPair = hasBeforeAfterPair, hasAfterOnlyState = hasAfterOnlyState,
+                        downgradedByTrace = downgradedByTrace, hasFailureSignals = hasFailureSignals,
+                        safeToAutocall = r.safeToAutocall, safeRatePerSec = r.safeRatePerSec,
+                        readinessForAuto = readiness, evidenceLogRefs = evRefs,
+                    }
+                    sd.remotes[#sd.remotes + 1] = subRa
+                    addEvType(sd, "remote")
+                    if hasVerified then sd.verifiedDiffRemotes = sd.verifiedDiffRemotes + 1; addEvType(sd, "verified_diff") end
+                end
+            end
+        end
         if def then
             local d = domains[def.id]
             d.remotes[#d.remotes + 1] = ra
@@ -8190,6 +8271,7 @@ function AP.scanAll(progressCb)
     AP.busy = true
     local ok, err = pcall(function()
         if not SPY.enabled then SPY.start() end
+        pcall(SPY.discoverAndAttachAll)
         if progressCb then pcall(progressCb, "1/4 Quet Live State + getgc(true) + getsenv...") end
         GC_SCAN.scanNow()
         if progressCb then pcall(progressCb, "2/4 Decompile ma nguon gameplay...") end
@@ -10015,7 +10097,7 @@ label(dragHandle, "RUM AUTO PRO", UDim2.fromOffset(26, 0), UDim2.fromOffset(108,
 local verPill = mk("TextLabel", dragHandle, {
     Position = UDim2.fromOffset(134, 9), Size = UDim2.fromOffset(52, 18),
     BackgroundColor3 = PAL.bgSurface, Font = Enum.Font.GothamBold, TextSize = 9,
-    TextColor3 = PAL.greenSoft, Text = "V3.9.7", BorderSizePixel = 0,
+    TextColor3 = PAL.greenSoft, Text = "V3.9.8", BorderSizePixel = 0,
 })
 rounded(verPill, 5); border(verPill)
 
@@ -10215,7 +10297,7 @@ pillRound(pill); border(pill)
 local pillScale = mk("UIScale", pill, { Scale = 1 })
 local dot = mk("Frame", pill, { Position = UDim2.fromOffset(9, 11), Size = UDim2.fromOffset(6, 6), BackgroundColor3 = PAL.greenSoft, BorderSizePixel = 0 })
 pillRound(dot)
-local miniLabel = label(pill, "V3.9.7 | 0%", UDim2.fromOffset(20, 0), UDim2.new(1, -24, 1, -2), 10, PAL.text, true)
+local miniLabel = label(pill, "V3.9.8 | 0%", UDim2.fromOffset(20, 0), UDim2.new(1, -24, 1, -2), 10, PAL.text, true)
 miniLabel.TextTruncate = Enum.TextTruncate.AtEnd
 local miniTrack = mk("Frame", pill, { Position = UDim2.new(0, 0, 1, -2), Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = PAL.bgSurfaceHov, BorderSizePixel = 0 })
 local miniFill = mk("Frame", miniTrack, { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = PAL.accentGreen, BorderSizePixel = 0 })
@@ -10303,7 +10385,7 @@ function Hub:SetProgress(pct, title, desc, badge, waiting)
     else
         progFill.BackgroundColor3 = PAL.accentGreen; miniFill.BackgroundColor3 = PAL.accentGreen
         badgeLbl.BackgroundColor3 = PAL.bgSurfaceHov; badgeLbl.TextColor3 = PAL.greenSoft; dot.BackgroundColor3 = PAL.greenSoft
-        miniLabel.Text = string.format("V3.9.7 | %d%%", pct)
+        miniLabel.Text = string.format("V3.9.8 | %d%%", pct)
     end
     local phase = AP.runState.phase
     if AP.runState.state == "RUNNING" and phase ~= "PLAYTEST" then
@@ -10917,5 +10999,31 @@ else
 end
 logMsg("INFO", ("RUM AutoPro x SCANxGPT V3.9.7 Obsidian ready! UI=%s | Exec=%s | Dir=%s"):format(
     tostring(AP.UI_CONTAINER_KIND), tostring(AP.executorCaps and AP.executorCaps.executor or "?"), tostring(FS.ensureDir())))
+
+-- V3.9.8 Pre-Teleport auto-flush & Old Spill cleanup (keep latest 2)
+pcall(function()
+    if LocalPlayer and LocalPlayer.OnTeleport then
+        addConn(LocalPlayer.OnTeleport, function()
+            if SPY.spill then pcall(SPY.spill.flush, 40) end
+            pcall(SOS.save)
+        end)
+    end
+end)
+task.defer(function()
+    if type(listfiles) ~= "function" or type(delfile) ~= "function" then return end
+    local _, pd = FS.ensureDir()
+    if not pd or #pd == 0 then return end
+    local okL, files = pcall(listfiles, pd)
+    if not okL or type(files) ~= "table" then return end
+    local spills = {}
+    for _, fp in ipairs(files) do
+        local bn = tostring(fp):gsub("\\", "/"):match("([^/]+)$") or ""
+        if bn:find("_LIVE_SPILL.jsonl", 1, true) and not bn:find(AP.SESSION_ID, 1, true) then
+            spills[#spills + 1] = fp
+        end
+    end
+    table.sort(spills)
+    for i = 1, #spills - 2 do pcall(delfile, spills[i]) end
+end)
 
 end)()
