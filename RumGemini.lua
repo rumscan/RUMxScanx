@@ -9926,7 +9926,7 @@ end
 -- =====================================================================
 -- 13. OBSIDIAN HUB UI (PREVIEW 4-TAB EDITION) / PRESERVES 100% V3.9.7 LOGIC
 -- =====================================================================
-do
+(function()
 local PAL = {
 	bgBase       = Color3.fromRGB(13, 17, 23),    -- #0d1117 (60% nen chinh)
 	bgSidebar    = Color3.fromRGB(10, 14, 20),    -- #0a0e14 (thanh ben & console)
@@ -10298,6 +10298,10 @@ function Hub:SetStepState(id, state, tag)
         c.card.BackgroundColor3 = PAL.bgDone; c.stroke.Color = PAL.stroke; c.sub.TextColor3 = PAL.textSub
         c.tag.BackgroundColor3 = PAL.bgSurfaceHov; c.tag.TextColor3 = PAL.greenSoft
         c.num.BackgroundColor3 = PAL.bgSurfaceHov; c.num.TextColor3 = PAL.greenSoft; c.side.TextColor3 = PAL.muted
+    elseif state == "error" then
+        c.card.BackgroundColor3 = PAL.accentRed; c.stroke.Color = PAL.redStroke; c.sub.TextColor3 = PAL.redSoft
+        c.tag.BackgroundColor3 = PAL.bgSidebar; c.tag.TextColor3 = PAL.redSoft
+        c.num.BackgroundColor3 = PAL.accentRed; c.num.TextColor3 = PAL.redSoft; c.side.TextColor3 = PAL.redSoft
     else
         c.card.BackgroundColor3 = PAL.bgSurface; c.stroke.Color = PAL.stroke; c.sub.TextColor3 = PAL.textSub
         c.tag.BackgroundColor3 = PAL.bgSurfaceHov; c.tag.TextColor3 = PAL.muted
@@ -10417,9 +10421,11 @@ onLogUi = function(entry)
         end, true)
     end
 end
+for _, prevEntry in ipairs(AP.logs) do pcall(onLogUi, prevEntry) end
 addConn(clearLogBtn.Activated, function()
     for _, l in ipairs(uiLogLabels) do pcall(function() l:Destroy() end) end
     table.clear(uiLogLabels)
+    logFrame.CanvasPosition = Vector2.new(0, 0)
 end)
 
 local phaseIds = { PLAYTEST = "rec", SCAN = "scan", FUZZ = "fuzz", EXPORT = "exp" }
@@ -10588,13 +10594,22 @@ addConn(modeBtn.Activated, function()
     logMsg("INFO", "Che do gop cum log capture (captureBurstCoalesceMode): " .. SPY.burstMode)
 end)
 addConn(compactBtn.Activated, function()
-    AP.runUiTask("compact_ai", function() AP.exportCompact() end)
+    if AP.closed or AP.busy or FUZZ.running then return end
+    AP.runUiTask("compact_ai", function(valid)
+        AP.setRunState("RUNNING", "EXPORT", "Exporting 01_REMOTES_COMPACT.json...")
+        local res, doc = AP.exportCompact()
+        if valid() then
+            local ok = (res and res.status ~= "FAILED")
+            AP.setRunState(ok and "COMPLETED" or "ERROR", "EXPORT", ("Compact AI: %s (%d remotes)"):format(tostring(res and res.status or "ERR"), doc and doc.remotesCount or 0))
+        end
+    end)
 end)
 addConn(callerBtn.Activated, function()
     local cur = AP.setCaptureAllCallers(not SPY.captureAllCallers)
     callerSub.Text = "captureAllCallers: " .. tostring(cur)
 end)
 addConn(sweepBtn.Activated, function()
+    if AP.closed or AP.busy or FUZZ.running then return end
     AP.runUiTask("map_sweep", function(valid)
         FUZZ.emergencyStop = false
         AP.setRunState("RUNNING", "SWEEP", "Dang quet stream cac khu vuc map...")
@@ -10606,6 +10621,7 @@ addConn(sweepBtn.Activated, function()
     end)
 end)
 addConn(probeBtn.Activated, function()
+    if AP.closed or AP.busy or FUZZ.running then return end
     AP.runUiTask("ui_probe", function(valid)
         FUZZ.emergencyStop = false
         AP.setRunState("RUNNING", "PROBE", "Dang tu dong bam thu cac nut phu an toan...")
@@ -10634,20 +10650,30 @@ addConn(testBtn.Activated, function()
     end)
 end)
 addConn(benchBtn.Activated, function()
-    AP.runUiTask("spill_bench", function()
+    if AP.closed or AP.busy then return end
+    AP.runUiTask("spill_bench", function(valid)
+        AP.setRunState("RUNNING", "BENCH", "Running offline Spill replay benchmark...")
         local r = AP.runOfflineSpillReplayBenchmark({ inputCount = 400 })
-        logMsg("INFO", ("Spill Bench: %s (%d/%d in %.1fms)"):format(tostring(r.verdict), r.readbackCount, r.inputCount, r.durationMs))
+        local txt = ("Spill Bench: %s (%d/%d in %.1fms)"):format(tostring(r.verdict), r.readbackCount, r.inputCount, r.durationMs)
+        logMsg("INFO", txt)
+        if valid() then AP.setRunState(r.verdict == "PASS" and "COMPLETED" or "ERROR", "BENCH", txt) end
     end)
 end)
 addConn(valBtn.Activated, function()
-    AP.runUiTask("validate_export", function()
+    if AP.closed or AP.busy then return end
+    AP.runUiTask("validate_export", function(valid)
+        AP.setRunState("RUNNING", "VALIDATE", "Validating exported manifest, JSONL & trace...")
         local r = AP.validateExport()
-        logMsg("INFO", ("Validator: %s (valid=%d/%d)"):format(tostring(r.verdict), r.validFiles or 0, r.totalFiles or 0))
+        local txt = ("Validator: %s (valid=%d/%d)"):format(tostring(r.verdict), r.validFiles or 0, r.totalFiles or 0)
+        logMsg("INFO", txt)
+        if valid() then AP.setRunState((r.verdict == "PASS" or r.verdict == "PASS_READABLE_NO_HASH") and "COMPLETED" or "ERROR", "VALIDATE", txt) end
     end)
 end)
 addConn(copyBtn.Activated, function()
     local ok, msg = SPY.copyScript(#SPY.logs)
-    logMsg(ok and "INFO" or "WARN", "Copy Last Remote: " .. tostring(msg))
+    local txt = "Copy Last Remote: " .. tostring(msg)
+    logMsg(ok and "INFO" or "WARN", txt)
+    AP.setRunState(ok and "COMPLETED" or "NO_SAMPLES", "COPY", txt)
 end)
 
 -- Background HUD Workers (100% original V3.9.7 behavior)
@@ -10953,4 +10979,4 @@ end
 logMsg("INFO", ("RUM AutoPro x SCANxGPT V3.9.7 Obsidian ready! UI=%s | Exec=%s | Dir=%s"):format(
     tostring(AP.UI_CONTAINER_KIND), tostring(AP.executorCaps and AP.executorCaps.executor or "?"), tostring(FS.ensureDir())))
 
-end
+end)()
