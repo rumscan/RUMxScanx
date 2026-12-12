@@ -6049,6 +6049,7 @@ function AP.validateExport(opts)
     expectedNorm["30_ENCODING_FIDELITY_AUDIT.json"] = true
     expectedNorm["31_CORE_QUALITY_AUDIT.json"] = true
     expectedNorm["01b_REMOTES_RAW.jsonl"] = true
+    expectedNorm["debug"] = true
 
     local spyDocReadback, jsonlReadback = nil, nil
     report.totalFiles = #manifest.files
@@ -9535,19 +9536,24 @@ function AP.runSelfTests()
             return (frozenFile == "raw.jsonl" and hBefore == hAfter and mem["raw_post.jsonl"] ~= nil and mem["raw_post.jsonl"]:find("EV_000002", 1, true) ~= nil), tostring(hBefore == hAfter)
         end },
         { "43. P0-02 Trace reconciler recovers outcome from raw JSONL & distinguishes EXPORT_DOCUMENT_FAILED", function()
-            local eid1, eid2 = "EV_TEST_V3_1", "EV_TEST_V3_2"
-            TRACE.registerHook(eid1, 9001, 1.0, "RS.ClaimDaily", "FireServer", nil, true)
-            TRACE.updateOutcome(eid1, { hadStateDiff = true, evidenceTier = "VERIFIED", hadRewardNotice = true, hadActualRewardGain = true, outcome = "state_changed" })
-            TRACE.registerHook(eid2, 9002, 2.0, "RS.ClaimFree", "FireServer", nil, true)
-            TRACE.updateOutcome(eid2, { hadStateDiff = true, evidenceTier = "VERIFIED", hadRewardNotice = true, hadActualRewardGain = true, outcome = "state_changed" })
-            local jsonl = '{"k":"out","eid":"EV_TEST_V3_1","seq":9001,"r":"RS.ClaimDaily"}\n'
-                .. '{"k":"outcome","eid":"EV_TEST_V3_1","seq":9001,"r":"RS.ClaimDaily","rew":"+100 Coins","diff":{"Coins":{"before":0,"after":100}}}\n'
-                .. '{"k":"out","eid":"EV_TEST_V3_2","seq":9002,"r":"RS.ClaimFree"}\n'
-            local tr = TRACE.reconcileWithReadback(nil, jsonl)
-            local ok = (tr.perEventStatus[eid1] == "VERIFIED_VIA_RAW_JSONL_OUTCOME" and tr.perEventStatus[eid2] == "EXPORT_DOCUMENT_FAILED" and tr.breakdown.EVENT_LOST == 0)
-            TRACE.events[eid1] = nil; TRACE.events[eid2] = nil; TRACE.downgradedEvents[eid1] = nil; TRACE.downgradedEvents[eid2] = nil
-            for i = #TRACE.order, 1, -1 do if TRACE.order[i] == eid1 or TRACE.order[i] == eid2 then table.remove(TRACE.order, i) end end
-            return ok, tostring(tr.perEventStatus[eid1]) .. "|" .. tostring(tr.perEventStatus[eid2])
+            local svEvents, svOrder, svDown, svLast = TRACE.events, TRACE.order, TRACE.downgradedEvents, TRACE.lastReconciliation
+            TRACE.events, TRACE.order, TRACE.downgradedEvents = {}, {}, {}
+            local okCall, okRes, detail = pcall(function()
+                local eid1, eid2 = "EV_TEST_V3_1", "EV_TEST_V3_2"
+                TRACE.registerHook(eid1, 9001, 1.0, "RS.ClaimDaily", "FireServer", nil, true)
+                TRACE.updateOutcome(eid1, { hadStateDiff = true, evidenceTier = "VERIFIED", hadRewardNotice = true, hadActualRewardGain = true, outcome = "state_changed" })
+                TRACE.registerHook(eid2, 9002, 2.0, "RS.ClaimFree", "FireServer", nil, true)
+                TRACE.updateOutcome(eid2, { hadStateDiff = true, evidenceTier = "VERIFIED", hadRewardNotice = true, hadActualRewardGain = true, outcome = "state_changed" })
+                local jsonl = '{"k":"out","eid":"EV_TEST_V3_1","seq":9001,"r":"RS.ClaimDaily"}\n'
+                    .. '{"k":"outcome","eid":"EV_TEST_V3_1","seq":9001,"r":"RS.ClaimDaily","rew":"+100 Coins","diff":{"Coins":{"before":0,"after":100}}}\n'
+                    .. '{"k":"out","eid":"EV_TEST_V3_2","seq":9002,"r":"RS.ClaimFree"}\n'
+                local tr = TRACE.reconcileWithReadback(nil, jsonl)
+                local ok = (tr.perEventStatus[eid1] == "VERIFIED_VIA_RAW_JSONL_OUTCOME" and tr.perEventStatus[eid2] == "EXPORT_DOCUMENT_FAILED" and tr.breakdown.EVENT_LOST == 0)
+                return ok, tostring(tr.perEventStatus[eid1]) .. "|" .. tostring(tr.perEventStatus[eid2])
+            end)
+            TRACE.events, TRACE.order, TRACE.downgradedEvents, TRACE.lastReconciliation = svEvents, svOrder, svDown, svLast
+            if not okCall then return false, "err:" .. tostring(okRes) end
+            return okRes, detail
         end },
         { "44. P1-03 LossLedger separates captureLossTotal from configOmissionTotal", function()
             local b = LOSS.configSeedsDropped
