@@ -1,5 +1,5 @@
 -- =====================================================================
--- RUM AUTO PRO x SCANxGPT V3.9.7 OBSIDIAN UX (Data Integrity Fix: Storage, Isolated Tests, Spill Queue, Validator)
+-- RUM AUTO PRO x SCANxGemini V3.9.7 OBSIDIAN UX (Data Integrity Fix: Storage, Isolated Tests, Spill Queue, Validator)
 -- Unified master build combining:
 --   * GPT V3.4 Standard Base: UTF-8 multi-byte safeJsonText, persisted UiSettings,
 --     generation-tracked UiTasks lifecycle, clean teardown report, buffer cleanup
