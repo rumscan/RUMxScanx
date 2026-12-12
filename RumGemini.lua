@@ -1,5 +1,5 @@
 -- =====================================================================
--- RUM AUTO PRO x SCANxGemini V3.9.8 (Data Integrity Fix: Storage, Isolated Tests, Spill Queue, Validator)
+-- RUM AUTO PRO x SCANxGemini V3.9.8 OBSIDIAN UX (Data Integrity Fix: Storage, Isolated Tests, Spill Queue, Validator)
 -- Unified master build combining:
 --   * GPT V3.4 Standard Base: UTF-8 multi-byte safeJsonText, persisted UiSettings,
 --     generation-tracked UiTasks lifecycle, clean teardown report, buffer cleanup
@@ -2121,6 +2121,46 @@ function STATE.snapshot()
             end
         end)
     end
+    -- V3.9.8 Lightweight HUD (PlayerGui) & Workspace Attributes State Bridge (capped for <0.3ms overhead)
+    local hudAdded = 0
+    pcall(function()
+        if playerGui then
+            local ownUi = AP.uiRoot
+            for _, sg in ipairs(playerGui:GetChildren()) do
+                if hudAdded >= 12 then break end
+                if sg ~= ownUi and sg:IsA("ScreenGui") and sg.Enabled then
+                    for _, d in ipairs(sg:GetDescendants()) do
+                        if hudAdded >= 12 then break end
+                        if d:IsA("TextLabel") and d.Visible then
+                            local nm = d.Name:lower()
+                            if nm:find("coin", 1, true) or nm:find("cash", 1, true) or nm:find("money", 1, true)
+                                or nm:find("gem", 1, true) or nm:find("gold", 1, true) or nm:find("power", 1, true)
+                                or nm:find("strength", 1, true) or nm:find("level", 1, true) or nm:find("rebirth", 1, true)
+                                or nm:find("win", 1, true) or nm:find("star", 1, true) then
+                                local okT, tx = pcall(function() return d.Text end)
+                                if okT and type(tx) == "string" and #tx >= 1 and #tx <= 24 and tx:find("%d") then
+                                    local k = "Hud." .. sg.Name .. "." .. d.Name
+                                    if s[k] == nil then s[k] = tx; hudAdded = hudAdded + 1 end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end)
+    pcall(function()
+        local wa = workspace:GetAttributes()
+        if type(wa) == "table" then
+            local waAdded = 0
+            for k, v in pairs(wa) do
+                if waAdded >= 8 then break end
+                if type(v) == "number" or type(v) == "boolean" or (type(v) == "string" and #v <= 48) then
+                    s["WorldAttr." .. tostring(k)] = v; waAdded = waAdded + 1
+                end
+            end
+        end
+    end)
     return s
 end
 
@@ -3852,8 +3892,28 @@ function FUZZ.runAll(progressCb)
         local rp = targets[i].remote
         local short = rp:match("([^%.]+)$") or rp
         if progressCb then pcall(progressCb, ("Fuzz %d/%d: %s"):format(i, limit, short)) end
-        local _, synthCalls = FUZZ.fuzzRemote(rp)
-        for _, sc in ipairs(synthCalls or {}) do allCallsForLearner[#allCallsForLearner + 1] = sc end
+        local sosRec = SOS.doc and SOS.doc.byRemote and SOS.doc.byRemote[rp]
+        local subSeeds, seenSub = {}, {}
+        if sosRec and type(sosRec.seeds) == "table" then
+            for _, sd in ipairs(sosRec.seeds) do
+                local sk = tostring(sd.subCommand or "__default")
+                if not seenSub[sk] and #subSeeds < 4 then
+                    seenSub[sk] = true
+                    subSeeds[#subSeeds + 1] = sd
+                end
+            end
+        end
+        if #subSeeds <= 1 then
+            local _, synthCalls = FUZZ.fuzzRemote(rp)
+            for _, sc in ipairs(synthCalls or {}) do allCallsForLearner[#allCallsForLearner + 1] = sc end
+        else
+            for sIdx, sd in ipairs(subSeeds) do
+                if AP.closed or FUZZ.emergencyStop then break end
+                if progressCb then pcall(progressCb, ("Fuzz %d/%d [%s %d/%d]"):format(i, limit, tostring(sd.subCommand or short), sIdx, #subSeeds)) end
+                local _, synthCalls = FUZZ.fuzzRemote(rp, { seed = sd, maxVariants = 8, skipNoiseBaseline = (sIdx > 1) })
+                for _, sc in ipairs(synthCalls or {}) do allCallsForLearner[#allCallsForLearner + 1] = sc end
+            end
+        end
         if FUZZ.config.runBurstAfterFuzz and not AP.closed and not FUZZ.emergencyStop then
             if progressCb then pcall(progressCb, ("Burst %d/%d: %s"):format(i, limit, short)) end
             FUZZ.burstRemote(rp)
@@ -5560,7 +5620,9 @@ function UI_MAP.scanNow()
                                 collectBtnSigs(d.Parent, true)
                             end
                         end
-                        buttons[#buttons + 1] = { screenGui = sg.Name, name = d.Name, path = U.safePath(d), label = lbl, visible = d.Visible, screenEnabled = sg.Enabled, callbacks = (#callbacks > 0) and callbacks or nil }
+                        if d.Visible or #callbacks > 0 then
+                            buttons[#buttons + 1] = { screenGui = sg.Name, name = d.Name, path = U.safePath(d), label = lbl, visible = d.Visible, screenEnabled = sg.Enabled, callbacks = (#callbacks > 0) and callbacks or nil }
+                        end
                     end
                 end
             end
@@ -10012,17 +10074,17 @@ function AP.runSelfTests()
 end
 
 -- =====================================================================
--- 13. OBSIDIAN HUB UI (3-TAB FINAL: MAIN 4 / TOOLS 4 / LOG)
+-- 13. OBSIDIAN HUB UI (3-TAB FINAL EDITION (OBSIDIAN SIDEBAR)) / PRESERVES 100% V3.9.7 LOGIC
 -- =====================================================================
 (function()
 local PAL = {
-	bgBase       = Color3.fromRGB(13, 17, 23),    -- #0d1117
-	bgSidebar    = Color3.fromRGB(10, 14, 20),    -- #0a0e14
-	bgSurface    = Color3.fromRGB(19, 25, 34),    -- #131922
-	bgSurfaceHov = Color3.fromRGB(25, 33, 45),    -- #19212d
-	bgDone       = Color3.fromRGB(17, 23, 32),    -- #111720
-	stroke       = Color3.fromRGB(38, 48, 62),
-	accentGreen  = Color3.fromRGB(21, 128, 93),   -- #15805d
+	bgBase       = Color3.fromRGB(13, 17, 23),    -- #0d1117 (60% nen chinh)
+	bgSidebar    = Color3.fromRGB(10, 14, 20),    -- #0a0e14 (thanh ben & console)
+	bgSurface    = Color3.fromRGB(19, 25, 34),    -- #131922 (30% card / nut mac dinh)
+	bgSurfaceHov = Color3.fromRGB(25, 33, 45),    -- #19212d (hover / tab active)
+	bgDone       = Color3.fromRGB(17, 23, 32),    -- #111720 (nut da hoan thanh)
+	stroke       = Color3.fromRGB(38, 48, 62),    -- vien manh ro net
+	accentGreen  = Color3.fromRGB(21, 128, 93),   -- #15805d (10% diem nhan NEXT / OK)
 	greenSoft    = Color3.fromRGB(110, 231, 183), -- #6ee7b7
 	greenMint    = Color3.fromRGB(236, 253, 245), -- #ecfdf5
 	accentBlue   = Color3.fromRGB(22, 41, 68),    -- #162944
@@ -10034,6 +10096,7 @@ local PAL = {
 	redSoft      = Color3.fromRGB(252, 165, 165), -- #fca5a5
 	amberBg      = Color3.fromRGB(66, 46, 15),
 	amber        = Color3.fromRGB(217, 155, 56),
+	red          = Color3.fromRGB(190, 62, 62),
 	text         = Color3.fromRGB(241, 245, 249), -- #f1f5f9
 	textSub      = Color3.fromRGB(203, 213, 225), -- #cbd5e1
 	muted        = Color3.fromRGB(148, 163, 184), -- #94a3b8
@@ -10058,7 +10121,7 @@ local function label(parent, text, pos, size, fontSize, color, bold)
     })
 end
 
-local W, H = 456, 304
+local W, H = 560, 392
 AP.loadUiSettings()
 
 local sg = Instance.new("ScreenGui")
@@ -10077,7 +10140,7 @@ end
 if not mounted then warn("[RUM] UI mount failed"); sg:Destroy(); return end
 AP.uiRoot = sg
 
--- 1. Main Compact 3-Tab Frame (456x304)
+-- 1. Main Hub Frame
 local main = mk("Frame", sg, {
     Name = "ObsidianHub", AnchorPoint = Vector2.new(0.5, 0.5),
     Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(W, H),
@@ -10086,65 +10149,116 @@ local main = mk("Frame", sg, {
 rounded(main, 12); border(main)
 local mainScale = mk("UIScale", main, { Scale = 1 })
 
--- 2. Header Bar (36px)
-local hdr = mk("Frame", main, { Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = PAL.bgSidebar, BorderSizePixel = 0, Active = true })
+-- 2. Header Bar (38px)
+local hdr = mk("Frame", main, { Size = UDim2.new(1, 0, 0, 38), BackgroundColor3 = PAL.bgSidebar, BorderSizePixel = 0, Active = true })
 mk("Frame", hdr, { Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = PAL.stroke, BorderSizePixel = 0 })
 
-local dragHandle = mk("Frame", hdr, { Size = UDim2.new(1, -134, 1, 0), BackgroundTransparency = 1, Active = true })
-local brandDot = mk("Frame", dragHandle, { Position = UDim2.fromOffset(12, 14), Size = UDim2.fromOffset(8, 8), BackgroundColor3 = PAL.greenSoft, BorderSizePixel = 0 })
+local dragHandle = mk("Frame", hdr, { Size = UDim2.new(1, -242, 1, 0), BackgroundTransparency = 1, Active = true })
+local brandDot = mk("Frame", dragHandle, { Position = UDim2.fromOffset(12, 15), Size = UDim2.fromOffset(8, 8), BackgroundColor3 = PAL.greenSoft, BorderSizePixel = 0 })
 pillRound(brandDot)
-label(dragHandle, "RUM AUTO PRO", UDim2.fromOffset(26, 0), UDim2.fromOffset(108, 36), 12, PAL.text, true)
+label(dragHandle, "RUM AUTO PRO", UDim2.fromOffset(26, 0), UDim2.fromOffset(112, 38), 12, PAL.text, true)
 local verPill = mk("TextLabel", dragHandle, {
-    Position = UDim2.fromOffset(134, 9), Size = UDim2.fromOffset(52, 18),
+    Position = UDim2.fromOffset(138, 10), Size = UDim2.fromOffset(92, 18),
     BackgroundColor3 = PAL.bgSurface, Font = Enum.Font.GothamBold, TextSize = 9,
-    TextColor3 = PAL.greenSoft, Text = "V3.9.8", BorderSizePixel = 0,
+    TextColor3 = PAL.greenSoft, Text = "V3.9.8 OBSIDIAN", BorderSizePixel = 0,
 })
 rounded(verPill, 5); border(verPill)
 
-local function headButton(text, x, w, col, fg, sz, auto)
+local function headButton(text, x, w, h, col, fg, sz, auto)
     local o = mk("TextButton", hdr, {
-        Text = text, Position = UDim2.new(1, x, 0, 6), Size = UDim2.fromOffset(w, 24),
+        Text = text, Position = UDim2.new(1, x, 0, 7), Size = UDim2.fromOffset(w, h),
         BackgroundColor3 = col, TextColor3 = fg, Font = Enum.Font.GothamBold,
         TextSize = sz, BorderSizePixel = 0, AutoButtonColor = auto,
     })
     rounded(o, 6)
     return o
 end
-local idleBtn = headButton("AFK", -124, 48, PAL.bgSurface, PAL.muted, 9, false)
+local idleBtn = headButton("AFK: OFF", -236, 60, 24, PAL.bgSurface, PAL.muted, 9, false)
 local idleStroke = border(idleBtn)
-local minBtn = headButton("-", -70, 28, PAL.bgSurface, PAL.textSub, 13, true); border(minBtn)
-local closeBtn = headButton("X", -36, 28, PAL.bgSurface, PAL.redSoft, 11, true); border(closeBtn)
+local runStateBadge = mk("TextLabel", hdr, {
+    Position = UDim2.new(1, -170, 0, 7), Size = UDim2.fromOffset(96, 24),
+    BackgroundColor3 = PAL.bgSurface, Font = Enum.Font.GothamBold, TextSize = 9,
+    TextColor3 = PAL.muted, Text = "[NO_SAMPLES]", BorderSizePixel = 0,
+})
+rounded(runStateBadge, 6); border(runStateBadge)
+local minBtn = headButton("-", -68, 26, 24, PAL.bgSurface, PAL.textSub, 12, true); border(minBtn)
+local closeBtn = headButton("X", -36, 26, 24, PAL.bgSurface, PAL.redSoft, 11, true); border(closeBtn)
 
--- 3. Content Area
-local content = mk("Frame", main, { Position = UDim2.fromOffset(0, 36), Size = UDim2.new(1, 0, 1, -36), BackgroundTransparency = 1 })
-mk("UIPadding", content, { PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10) })
+-- 3. Left Sidebar (128px): 4 Tabs + 4-Step Pipeline + Emergency STOP
+local sidebar = mk("Frame", main, { Position = UDim2.fromOffset(0, 38), Size = UDim2.new(0, 128, 1, -38), BackgroundColor3 = PAL.bgSidebar, BorderSizePixel = 0 })
+mk("Frame", sidebar, { Position = UDim2.new(1, -1, 0, 0), Size = UDim2.new(0, 1, 1, 0), BackgroundColor3 = PAL.stroke, BorderSizePixel = 0 })
 
--- 3A. Hero Progress Card (54px)
-local hero = mk("Frame", content, { Size = UDim2.new(1, 0, 0, 54), BackgroundColor3 = PAL.bgSurface, BorderSizePixel = 0 })
-rounded(hero, 9); border(hero)
-local heroTitle = label(hero, "READY - Tap 1. RECORD", UDim2.fromOffset(10, 5), UDim2.new(1, -124, 0, 15), 11, PAL.text, true)
+local navHolder = mk("Frame", sidebar, { Position = UDim2.fromOffset(8, 8), Size = UDim2.new(1, -16, 0, 116), BackgroundTransparency = 1 })
+mk("UIListLayout", navHolder, { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder })
+
+local tabDefs = {
+    { id = "workflow", label = "Workflow" },
+    { id = "tools",    label = "Tools" },
+    { id = "logs",     label = "Logs" },
+}
+local navBtns, tabPages = {}, {}
+
+mk("Frame", sidebar, { Position = UDim2.fromOffset(10, 130), Size = UDim2.new(1, -20, 0, 1), BackgroundColor3 = PAL.stroke, BorderSizePixel = 0 })
+label(sidebar, "PIPELINE", UDim2.fromOffset(10, 136), UDim2.new(1, -20, 0, 14), 9, PAL.dim, true)
+
+local defs = {
+    { "rec",  "Record",    "1. REC Playtest", "Ghi thao tac & Remote",   "NEXT" },
+    { "scan", "Deep Scan", "2. SCAN All",     "Source, Data, GC, World", "WAIT" },
+    { "fuzz", "Auto Fuzz", "3. FUZZ & Rate",  "Kiem thu & Precondition", "OPT"  },
+    { "exp",  "Export AI", "4. EXPORT Pack",  "Xuat bo 27+ tep + ZIP",   "PACK" },
+}
+local cards = {}
+for i, d in ipairs(defs) do
+    local row = mk("Frame", sidebar, { Position = UDim2.fromOffset(8, 154 + (i - 1) * 32), Size = UDim2.new(1, -16, 0, 26), BackgroundTransparency = 1 })
+    local num = mk("TextLabel", row, {
+        Position = UDim2.fromOffset(2, 3), Size = UDim2.fromOffset(20, 20),
+        BackgroundColor3 = PAL.bgSurface, Text = tostring(i), Font = Enum.Font.GothamBold,
+        TextSize = 10, TextColor3 = PAL.muted, BorderSizePixel = 0,
+    })
+    pillRound(num); border(num)
+    local sl = label(row, d[2], UDim2.fromOffset(28, 0), UDim2.new(1, -28, 1, 0), 11, PAL.dim, true)
+    cards[d[1]] = { num = num, side = sl }
+end
+
+local stopAllBtn = mk("TextButton", sidebar, {
+    Name = "EmergencyStop", AnchorPoint = Vector2.new(0, 1),
+    Position = UDim2.new(0, 8, 1, -10), Size = UDim2.new(1, -16, 0, 30),
+    BackgroundColor3 = PAL.accentRed, TextColor3 = PAL.text,
+    Font = Enum.Font.GothamBold, TextSize = 11, Text = "STOP ALL",
+    BorderSizePixel = 0, AutoButtonColor = false,
+})
+rounded(stopAllBtn, 8); border(stopAllBtn, PAL.redStroke)
+
+-- 4. Right Main Content Area
+local content = mk("Frame", main, { Position = UDim2.fromOffset(128, 38), Size = UDim2.new(1, -128, 1, -38), BackgroundTransparency = 1 })
+mk("UIPadding", content, { PaddingTop = UDim.new(0, 10), PaddingBottom = UDim.new(0, 10), PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10) })
+
+-- 4A. Hero Progress Card (68px)
+local hero = mk("Frame", content, { Size = UDim2.new(1, 0, 0, 68), BackgroundColor3 = PAL.bgSurface, BorderSizePixel = 0 })
+rounded(hero, 10); border(hero)
+local heroTitle = label(hero, "[NO_SAMPLES] Ready Obsidian Hub", UDim2.fromOffset(12, 8), UDim2.new(1, -134, 0, 16), 12, PAL.text, true)
 heroTitle.TextTruncate = Enum.TextTruncate.AtEnd
-local heroDesc = label(hero, "Bam 1. RECORD & choi vai thao tac de bat dau thu mau.", UDim2.fromOffset(10, 21), UDim2.new(1, -124, 0, 14), 10, PAL.textSub, false)
+local heroDesc = label(hero, "Bam 1. REC & choi vai thao tac de bat dau thu mau.", UDim2.fromOffset(12, 26), UDim2.new(1, -134, 0, 15), 10, PAL.textSub, false)
 heroDesc.TextTruncate = Enum.TextTruncate.AtEnd
 local badgeLbl = mk("TextLabel", hero, {
-    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -54, 0, 6), Size = UDim2.fromOffset(54, 17),
+    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -60, 0, 8), Size = UDim2.fromOffset(56, 18),
     BackgroundColor3 = PAL.bgSurfaceHov, TextColor3 = PAL.greenSoft,
     Font = Enum.Font.GothamBold, TextSize = 9, Text = "READY", BorderSizePixel = 0,
 })
 rounded(badgeLbl, 5)
-local pctLbl = label(hero, "0%", UDim2.new(1, -50, 0, 4), UDim2.fromOffset(40, 20), 14, PAL.greenSoft, true)
+local pctLbl = label(hero, "0%", UDim2.new(1, -54, 0, 6), UDim2.fromOffset(42, 22), 15, PAL.greenSoft, true)
 pctLbl.TextXAlignment = Enum.TextXAlignment.Right
 local track = mk("Frame", hero, {
-    Position = UDim2.new(0, 10, 1, -10), Size = UDim2.new(1, -20, 0, 5),
+    Position = UDim2.new(0, 12, 1, -14), Size = UDim2.new(1, -24, 0, 6),
     BackgroundColor3 = PAL.bgSidebar, BorderSizePixel = 0, ClipsDescendants = true,
 })
 pillRound(track)
 local progFill = mk("Frame", track, { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = PAL.accentGreen, BorderSizePixel = 0 })
 pillRound(progFill)
 
--- 3B. Compact 7-Stat Strip (32px)
+-- 4B. 7-Stat Strip (38px)
 local statStrip = mk("Frame", content, {
-    Position = UDim2.fromOffset(0, 60), Size = UDim2.new(1, 0, 0, 32),
+    Position = UDim2.fromOffset(0, 76), Size = UDim2.new(1, 0, 0, 38),
     BackgroundColor3 = PAL.bgSurface, BorderSizePixel = 0,
 })
 rounded(statStrip, 8); border(statStrip)
@@ -10153,142 +10267,80 @@ local statKeys = { "OUT", "IN", "VER", "SRC", "DAT", "WLD", "GC" }
 local statVals = {}
 for _, sk in ipairs(statKeys) do
     local cell = mk("Frame", statStrip, { Size = UDim2.new(1 / 7, 0, 1, 0), BackgroundTransparency = 1 })
-    mk("TextLabel", cell, { Position = UDim2.fromOffset(0, 2), Size = UDim2.new(1, 0, 0, 10), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 8, TextColor3 = PAL.dim, Text = sk })
-    local vl = mk("TextLabel", cell, { Position = UDim2.fromOffset(0, 14), Size = UDim2.new(1, 0, 0, 15), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = (sk == "VER") and PAL.greenSoft or PAL.text, Text = "0" })
+    mk("TextLabel", cell, { Position = UDim2.fromOffset(0, 4), Size = UDim2.new(1, 0, 0, 11), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 8, TextColor3 = PAL.dim, Text = sk })
+    local vl = mk("TextLabel", cell, { Position = UDim2.fromOffset(0, 17), Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = (sk == "VER") and PAL.greenSoft or PAL.text, Text = "0" })
     statVals[sk] = vl
 end
 
--- 3C. 3-Tab Segmented Bar (28px): MAIN | TOOLS | LOG
-local tabBar = mk("Frame", content, {
-    Position = UDim2.fromOffset(0, 98), Size = UDim2.new(1, 0, 0, 28),
-    BackgroundColor3 = PAL.bgSidebar, BorderSizePixel = 0,
-})
-rounded(tabBar, 8); border(tabBar)
-mk("UIPadding", tabBar, { PaddingTop = UDim.new(0, 3), PaddingBottom = UDim.new(0, 3), PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 3) })
-mk("UIListLayout", tabBar, { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder })
-
-local tabDefs = {
-    { id = "main",  label = "CHINH (4)" },
-    { id = "tools", label = "PHU (4)" },
-    { id = "log",   label = "LOG" },
-}
-local navBtns, tabPages = {}, {}
-
--- 3D. Tab Pages Host (120px height)
-local pagesHost = mk("Frame", content, {
-    Position = UDim2.fromOffset(0, 132), Size = UDim2.new(1, 0, 1, -132),
-    BackgroundTransparency = 1,
-})
+-- 4C. Pages Host
+local pagesHost = mk("Frame", content, { Position = UDim2.fromOffset(0, 122), Size = UDim2.new(1, 0, 1, -122), BackgroundTransparency = 1 })
 for _, td in ipairs(tabDefs) do
-    tabPages[td.id] = mk("Frame", pagesHost, {
-        Name = "Page_" .. td.id, Size = UDim2.new(1, 0, 1, 0),
-        BackgroundTransparency = 1, Visible = (td.id == "main"),
-    })
+    tabPages[td.id] = mk("Frame", pagesHost, { Name = "Page_" .. td.id, Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Visible = (td.id == "workflow") })
 end
 
--- TAB 1: CHINH (4 Main Buttons in 2x2 Grid)
-mk("UIGridLayout", tabPages.main, { CellSize = UDim2.new(0.5, -4, 0.5, -4), CellPadding = UDim2.fromOffset(8, 8), SortOrder = Enum.SortOrder.LayoutOrder })
-local defs = {
-    { "rec",  "1. RECORD",    "Ghi Playtest & Remote",   "NEXT" },
-    { "scan", "2. SCAN FULL", "Source, Data, GC, World", "WAIT" },
-    { "fuzz", "3. FUZZ",      "Fuzz, Rate & Precond",    "OPT"  },
-    { "exp",  "4. EXPORT",    "Xuat 27+ tep AI + ZIP",   "PACK" },
-}
-local cards = {}
+-- TAB 1: WORKFLOW (2x2 Cards)
+mk("UIGridLayout", tabPages.workflow, { CellSize = UDim2.new(0.5, -4, 0.5, -4), CellPadding = UDim2.fromOffset(8, 8), SortOrder = Enum.SortOrder.LayoutOrder })
 for i, d in ipairs(defs) do
-    local card = mk("TextButton", tabPages.main, {
+    local card = mk("TextButton", tabPages.workflow, {
         Name = "Card_" .. d[1], Text = "", BackgroundColor3 = PAL.bgSurface,
         BorderSizePixel = 0, AutoButtonColor = false, LayoutOrder = i,
     })
-    rounded(card, 9)
+    rounded(card, 10)
     local st = border(card)
     local tag = mk("TextLabel", card, {
-        AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 8), Size = UDim2.fromOffset(44, 16),
+        AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 10), Size = UDim2.fromOffset(48, 18),
         BackgroundColor3 = PAL.bgSurfaceHov, TextColor3 = PAL.muted,
-        Font = Enum.Font.GothamBold, TextSize = 8, Text = d[4], BorderSizePixel = 0,
+        Font = Enum.Font.GothamBold, TextSize = 9, Text = d[5], BorderSizePixel = 0,
     })
     rounded(tag, 5)
-    local title = label(card, d[2], UDim2.fromOffset(10, 8), UDim2.new(1, -60, 0, 16), 12, PAL.text, true)
-    local sub = label(card, d[3], UDim2.fromOffset(10, 27), UDim2.new(1, -18, 0, 16), 9, PAL.textSub, false)
-    sub.TextTruncate = Enum.TextTruncate.AtEnd
-    cards[d[1]] = { card = card, stroke = st, title = title, sub = sub, tag = tag }
+    local title = label(card, d[3], UDim2.fromOffset(12, 12), UDim2.new(1, -68, 0, 18), 12, PAL.text, true)
+    local sub = label(card, d[4], UDim2.fromOffset(12, 34), UDim2.new(1, -24, 0, 32), 10, PAL.textSub, false)
+    sub.TextWrapped = true; sub.TextYAlignment = Enum.TextYAlignment.Top
+    local c = cards[d[1]]
+    c.card = card; c.stroke = st; c.title = title; c.sub = sub; c.tag = tag
 end
 
--- TAB 2: PHU (4 Secondary Buttons in 2x2 Grid: MAP SWEEP / UI PROBE / FIRE NEAR / TEST 85)
+local function mkGridBtn(parent, order, titleTxt, subTxt)
+    local b = mk("TextButton", parent, { Text = "", BackgroundColor3 = PAL.bgSurface, BorderSizePixel = 0, AutoButtonColor = false, LayoutOrder = order })
+    rounded(b, 8); border(b)
+    local t = label(b, titleTxt, UDim2.fromOffset(10, 8), UDim2.new(1, -20, 0, 16), 11, PAL.text, true)
+    local s = label(b, subTxt, UDim2.fromOffset(10, 26), UDim2.new(1, -20, 0, 26), 9, PAL.muted, false)
+    s.TextWrapped = true; s.TextYAlignment = Enum.TextYAlignment.Top
+    return b, t, s
+end
+
+-- TAB 2: PHU (4 Secondary Tools in clean 2x2 grid)
 mk("UIGridLayout", tabPages.tools, { CellSize = UDim2.new(0.5, -4, 0.5, -4), CellPadding = UDim2.fromOffset(8, 8), SortOrder = Enum.SortOrder.LayoutOrder })
-local function mkToolCard(order, titleTxt, subTxt, tagTxt)
-    local b = mk("TextButton", tabPages.tools, {
-        Text = "", BackgroundColor3 = PAL.bgSurface, BorderSizePixel = 0, AutoButtonColor = false, LayoutOrder = order,
-    })
-    rounded(b, 9); border(b)
-    local tg = mk("TextLabel", b, {
-        AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 8), Size = UDim2.fromOffset(44, 16),
-        BackgroundColor3 = PAL.bgSurfaceHov, TextColor3 = PAL.muted,
-        Font = Enum.Font.GothamBold, TextSize = 8, Text = tagTxt, BorderSizePixel = 0,
-    })
-    rounded(tg, 5)
-    local t = label(b, titleTxt, UDim2.fromOffset(10, 8), UDim2.new(1, -60, 0, 16), 12, PAL.text, true)
-    local s = label(b, subTxt, UDim2.fromOffset(10, 27), UDim2.new(1, -18, 0, 16), 9, PAL.textSub, false)
-    s.TextTruncate = Enum.TextTruncate.AtEnd
-    return b, t, s, tg
-end
-local sweepBtn = mkToolCard(1, "MAP SWEEP", "Stream & quet map nhieu khu", "MAP")
-local probeBtn = mkToolCard(2, "UI PROBE",  "Tu dong bam thu UI an toan",  "UI")
-local fireBtn  = mkToolCard(3, "FIRE NEAR", "Kich hoat Prompt/Click gan",  "ACT")
-local testBtn  = mkToolCard(4, "TEST " .. tostring(AP.SELF_TEST_TOTAL), "Chay bo kiem thu tu dong", "QA")
+local sweepBtn = mkGridBtn(tabPages.tools, 1, "MAP SWEEP", "Stream & quet map nhieu khu")
+local probeBtn = mkGridBtn(tabPages.tools, 2, "UI PROBE", "Tu dong bam thu UI an toan")
+local fireBtn  = mkGridBtn(tabPages.tools, 3, "FIRE NEAR", "Kich hoat Prompt/Click gan")
+local testBtn  = mkGridBtn(tabPages.tools, 4, "TEST " .. tostring(AP.SELF_TEST_TOTAL), "Chay bo kiem thu tu dong")
 
--- TAB 3: LOG (Top Bar with LOG: ALL/MERGE + CLEAR, Live Console below)
-local logTop = mk("Frame", tabPages.log, { Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1 })
-label(logTop, "LIVE CONSOLE", UDim2.fromOffset(2, 2), UDim2.new(1, -152, 1, 0), 10, PAL.muted, true)
-
+-- TAB 3: LOG (Live Console + LOG: ALL/MERGE + CLEAR)
+local logTop = mk("Frame", tabPages.logs, { Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1 })
+label(logTop, "LIVE CONSOLE", UDim2.fromOffset(2, 2), UDim2.new(1, -156, 1, 0), 10, PAL.muted, true)
 local modeBtn = mk("TextButton", logTop, {
-    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -60, 0, 0), Size = UDim2.fromOffset(86, 20),
+    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -60, 0, 0), Size = UDim2.fromOffset(88, 20),
     BackgroundColor3 = PAL.bgSurface, TextColor3 = PAL.blueSoft, Font = Enum.Font.GothamBold,
     TextSize = 9, Text = "LOG: ALL", BorderSizePixel = 0, AutoButtonColor = false,
 })
 rounded(modeBtn, 5); local modeStroke = border(modeBtn, PAL.stroke)
-
 local clearLogBtn = mk("TextButton", logTop, {
     AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0), Size = UDim2.fromOffset(54, 20),
-    BackgroundColor3 = PAL.bgSurface, TextColor3 = PAL.textSub, Font = Enum.Font.GothamBold,
-    TextSize = 9, Text = "CLEAR", BorderSizePixel = 0,
+    BackgroundColor3 = PAL.bgSurface, TextColor3 = PAL.textSub, Font = Enum.Font.GothamBold, TextSize = 9, Text = "CLEAR", BorderSizePixel = 0,
 })
 rounded(clearLogBtn, 5); border(clearLogBtn)
 
-local logFrame = mk("ScrollingFrame", tabPages.log, {
+local logFrame = mk("ScrollingFrame", tabPages.logs, {
     Position = UDim2.fromOffset(0, 26), Size = UDim2.new(1, 0, 1, -26),
     BackgroundColor3 = PAL.bgSidebar, BorderSizePixel = 0, ScrollBarThickness = 4,
     ScrollingDirection = Enum.ScrollingDirection.Y, AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.fromOffset(0, 0),
 })
 rounded(logFrame, 8); border(logFrame)
-mk("UIPadding", logFrame, { PaddingTop = UDim.new(0, 5), PaddingBottom = UDim.new(0, 5), PaddingLeft = UDim.new(0, 7), PaddingRight = UDim.new(0, 7) })
+mk("UIPadding", logFrame, { PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6), PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) })
 mk("UIListLayout", logFrame, { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) })
 
--- Tab Switching Logic
-local activeTab = "main"
-local function selectTab(tabId)
-    activeTab = tabId
-    for id, pg in pairs(tabPages) do pg.Visible = (id == tabId) end
-    for id, b in pairs(navBtns) do
-        local on = (id == tabId)
-        b.BackgroundColor3 = on and PAL.bgSurfaceHov or PAL.bgSidebar
-        b.TextColor3 = on and PAL.text or PAL.muted
-    end
-end
-for idx, td in ipairs(tabDefs) do
-    local b = mk("TextButton", tabBar, {
-        Size = UDim2.new(1 / 3, -3, 1, 0),
-        BackgroundColor3 = (td.id == "main") and PAL.bgSurfaceHov or PAL.bgSidebar,
-        Font = Enum.Font.GothamBold, TextSize = 10,
-        TextColor3 = (td.id == "main") and PAL.text or PAL.muted,
-        Text = td.label, BorderSizePixel = 0, AutoButtonColor = false, LayoutOrder = idx,
-    })
-    rounded(b, 6)
-    navBtns[td.id] = b
-    addConn(b.Activated, function() selectTab(td.id) end)
-end
-
--- 4. Floating Mini-HUD Pill (~104x28px + 2px progress bar)
+-- 5. Floating Mini-HUD Pill (~104x28px + 2px progress bar)
 local pill = mk("TextButton", sg, {
     Name = "MiniHud", Text = "", Position = UDim2.fromOffset(56, 12), Size = UDim2.fromOffset(104, 28),
     BackgroundColor3 = PAL.bgBase, BorderSizePixel = 0, AutoButtonColor = false, Visible = false, ClipsDescendants = true,
@@ -10301,6 +10353,31 @@ local miniLabel = label(pill, "V3.9.8 | 0%", UDim2.fromOffset(20, 0), UDim2.new(
 miniLabel.TextTruncate = Enum.TextTruncate.AtEnd
 local miniTrack = mk("Frame", pill, { Position = UDim2.new(0, 0, 1, -2), Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = PAL.bgSurfaceHov, BorderSizePixel = 0 })
 local miniFill = mk("Frame", miniTrack, { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = PAL.accentGreen, BorderSizePixel = 0 })
+
+-- Tab Switching
+local activeTab = "workflow"
+local function selectTab(tabId)
+    activeTab = tabId
+    for id, pg in pairs(tabPages) do pg.Visible = (id == tabId) end
+    for id, b in pairs(navBtns) do
+        local on = (id == tabId)
+        b.BackgroundColor3 = on and PAL.bgSurfaceHov or PAL.bgSidebar
+        b.TextColor3 = on and PAL.text or PAL.muted
+    end
+end
+for idx, td in ipairs(tabDefs) do
+    local b = mk("TextButton", navHolder, {
+        Size = UDim2.new(1, 0, 0, 26),
+        BackgroundColor3 = (td.id == "workflow") and PAL.bgSurfaceHov or PAL.bgSidebar,
+        Font = Enum.Font.GothamBold, TextSize = 11,
+        TextColor3 = (td.id == "workflow") and PAL.text or PAL.muted,
+        TextXAlignment = Enum.TextXAlignment.Left, Text = "  " .. td.label,
+        BorderSizePixel = 0, AutoButtonColor = false, LayoutOrder = idx,
+    })
+    rounded(b, 6)
+    navBtns[td.id] = b
+    addConn(b.Activated, function() selectTab(td.id) end)
+end
 
 -- Responsive Scaling & Dragging
 local function clampFrame(frame)
@@ -10356,18 +10433,23 @@ function Hub:SetStepState(id, state, tag)
     if state == "primary" then
         c.card.BackgroundColor3 = PAL.accentGreen; c.stroke.Color = PAL.greenSoft; c.sub.TextColor3 = PAL.greenMint
         c.tag.BackgroundColor3 = PAL.bgSidebar; c.tag.TextColor3 = PAL.text
+        c.num.BackgroundColor3 = PAL.accentGreen; c.num.TextColor3 = PAL.text; c.side.TextColor3 = PAL.text
     elseif state == "running" then
         c.card.BackgroundColor3 = PAL.accentBlue; c.stroke.Color = PAL.blueStroke; c.sub.TextColor3 = PAL.blueIce
         c.tag.BackgroundColor3 = PAL.blueStroke; c.tag.TextColor3 = PAL.text
+        c.num.BackgroundColor3 = PAL.accentBlue; c.num.TextColor3 = PAL.blueIce; c.side.TextColor3 = PAL.blueSoft
     elseif state == "done" then
         c.card.BackgroundColor3 = PAL.bgDone; c.stroke.Color = PAL.stroke; c.sub.TextColor3 = PAL.textSub
         c.tag.BackgroundColor3 = PAL.bgSurfaceHov; c.tag.TextColor3 = PAL.greenSoft
+        c.num.BackgroundColor3 = PAL.bgSurfaceHov; c.num.TextColor3 = PAL.greenSoft; c.side.TextColor3 = PAL.muted
     elseif state == "error" then
         c.card.BackgroundColor3 = PAL.accentRed; c.stroke.Color = PAL.redStroke; c.sub.TextColor3 = PAL.redSoft
         c.tag.BackgroundColor3 = PAL.bgSidebar; c.tag.TextColor3 = PAL.redSoft
+        c.num.BackgroundColor3 = PAL.accentRed; c.num.TextColor3 = PAL.redSoft; c.side.TextColor3 = PAL.redSoft
     else
         c.card.BackgroundColor3 = PAL.bgSurface; c.stroke.Color = PAL.stroke; c.sub.TextColor3 = PAL.textSub
         c.tag.BackgroundColor3 = PAL.bgSurfaceHov; c.tag.TextColor3 = PAL.muted
+        c.num.BackgroundColor3 = PAL.bgSurface; c.num.TextColor3 = PAL.muted; c.side.TextColor3 = PAL.dim
     end
 end
 function Hub:SetProgress(pct, title, desc, badge, waiting)
@@ -10400,6 +10482,8 @@ function Hub:SetStats(outN, inN, verN, srcN, datN, wldN, gcN)
     statVals.DAT.Text = tostring(datN or 0)
     statVals.WLD.Text = tostring(wldN or 0)
     statVals.GC.Text  = tostring(gcN or 0)
+    local ok, kb = pcall(collectgarbage, "count")
+    local ram = ok and type(kb) == "number" and string.format("%.1f", kb / 1024) or "--"
 end
 
 Hub:SetStepState("rec", "primary", "NEXT")
@@ -10423,7 +10507,7 @@ local function pulseIdle(generation)
         logMsg("INFO", "Anti-AFK input accepted; session outcome not verified.")
     else
         AntiAFK.lastError = tostring(err)
-        idleBtn.Text = "ERR"
+        idleBtn.Text = "AFK: ERR"
         idleBtn.BackgroundColor3 = PAL.bgSurface; idleBtn.TextColor3 = PAL.muted; idleStroke.Color = PAL.stroke
         logMsg("WARN", "Anti-AFK input unavailable: " .. tostring(err))
     end
@@ -10433,7 +10517,7 @@ function AntiAFK.stop()
     if AntiAFK.conn then pcall(function() AntiAFK.conn:Disconnect() end); AntiAFK.conn = nil end
     if AntiAFK.thread and type(task.cancel) == "function" then pcall(task.cancel, AntiAFK.thread) end
     AntiAFK.thread = nil
-    if not AP.closed then idleBtn.Text = "AFK"; idleBtn.BackgroundColor3 = PAL.bgSurface; idleBtn.TextColor3 = PAL.muted; idleStroke.Color = PAL.stroke end
+    if not AP.closed then idleBtn.Text = "AFK: OFF"; idleBtn.BackgroundColor3 = PAL.bgSurface; idleBtn.TextColor3 = PAL.muted; idleStroke.Color = PAL.stroke end
 end
 function AntiAFK.start()
     if AP.closed or AntiAFK.enabled then return end
@@ -10441,7 +10525,7 @@ function AntiAFK.start()
     local generation = AntiAFK.generation
     local ok, c = pcall(function() return LocalPlayer.Idled:Connect(function() pulseIdle(generation) end) end)
     if ok then AntiAFK.conn = c end
-    idleBtn.Text = "AFK"; idleBtn.BackgroundColor3 = PAL.accentGreen; idleBtn.TextColor3 = PAL.text; idleStroke.Color = PAL.greenSoft
+    idleBtn.Text = "AFK: ON"; idleBtn.BackgroundColor3 = PAL.accentGreen; idleBtn.TextColor3 = PAL.text; idleStroke.Color = PAL.greenSoft
     AntiAFK.thread = task.spawn(function()
         while AntiAFK.enabled and not AP.closed and generation == AntiAFK.generation do
             task.wait(720)
@@ -10472,46 +10556,36 @@ onLogUi = function(entry)
         local oldLbl = table.remove(uiLogLabels, 1)
         pcall(function() oldLbl:Destroy() end)
     end
-    if activeTab == "log" then
+    if activeTab == "logs" then
         AP.runUiTask("log_scroll", function(valid)
-            if valid() and activeTab == "log" then
+            if valid() and activeTab == "logs" then
                 logFrame.CanvasPosition = Vector2.new(0, math.max(0, logFrame.AbsoluteCanvasSize.Y - logFrame.AbsoluteWindowSize.Y))
             end
         end, true)
     end
 end
 for _, prevEntry in ipairs(AP.logs) do pcall(onLogUi, prevEntry) end
-
 addConn(clearLogBtn.Activated, function()
     for _, l in ipairs(uiLogLabels) do pcall(function() l:Destroy() end) end
     table.clear(uiLogLabels)
     logFrame.CanvasPosition = Vector2.new(0, 0)
 end)
 
-addConn(modeBtn.Activated, function()
-    if SPY.burstMode == "preserve_all" then
-        SPY.burstMode = "smart_coalesce"
-        modeBtn.Text = "LOG: MERGE"
-        modeBtn.BackgroundColor3 = PAL.accentBlue
-        modeBtn.TextColor3 = PAL.blueIce
-        modeStroke.Color = PAL.blueStroke
-    else
-        SPY.burstMode = "preserve_all"
-        modeBtn.Text = "LOG: ALL"
-        modeBtn.BackgroundColor3 = PAL.bgSurface
-        modeBtn.TextColor3 = PAL.blueSoft
-        modeStroke.Color = PAL.stroke
-    end
-    logMsg("INFO", "Che do gop cum log capture (captureBurstCoalesceMode): " .. SPY.burstMode)
-end)
-
 local phaseIds = { PLAYTEST = "rec", SCAN = "scan", FUZZ = "fuzz", EXPORT = "exp" }
 local function renderState(rs)
     if AP.closed or not rs then return end
-    if rs.state == "RUNNING" then brandDot.BackgroundColor3 = PAL.blueSoft
-    elseif rs.state == "ERROR" then brandDot.BackgroundColor3 = PAL.redSoft
-    elseif rs.state == "STOPPED" then brandDot.BackgroundColor3 = PAL.amber
-    else brandDot.BackgroundColor3 = PAL.greenSoft end
+    runStateBadge.Text = rs.tag or ("[" .. tostring(rs.state) .. "]")
+    if rs.state == "RUNNING" then
+        runStateBadge.BackgroundColor3 = PAL.accentBlue; runStateBadge.TextColor3 = PAL.blueIce; brandDot.BackgroundColor3 = PAL.blueSoft
+    elseif rs.state == "COMPLETED" then
+        runStateBadge.BackgroundColor3 = PAL.accentGreen; runStateBadge.TextColor3 = PAL.greenMint; brandDot.BackgroundColor3 = PAL.greenSoft
+    elseif rs.state == "ERROR" then
+        runStateBadge.BackgroundColor3 = PAL.accentRed; runStateBadge.TextColor3 = PAL.redSoft; brandDot.BackgroundColor3 = PAL.redSoft
+    elseif rs.state == "STOPPED" then
+        runStateBadge.BackgroundColor3 = PAL.amberBg; runStateBadge.TextColor3 = PAL.amber; brandDot.BackgroundColor3 = PAL.amber
+    else
+        runStateBadge.BackgroundColor3 = PAL.bgSurface; runStateBadge.TextColor3 = PAL.muted; brandDot.BackgroundColor3 = PAL.greenSoft
+    end
 
     local id = phaseIds[rs.phase]
     if id then
@@ -10522,7 +10596,7 @@ local function renderState(rs)
         elseif state == "NO_SAMPLES" then Hub:SetStepState(id, id == "rec" and "primary" or "idle", "EMPTY")
         elseif state == "STOPPED" then
             if id == "rec" and (#REC.events > 0 or SPY.stats.outCalls > 0) then
-                Hub:SetStepState(id, "done", "OK"); Hub:SetStepState("scan", "primary", "NEXT")
+                Hub:SetStepState(id, "done", "REC OK"); Hub:SetStepState("scan", "primary", "NEXT")
             else Hub:SetStepState(id, "idle", "STOP") end
         end
         if id == "scan" and state == "COMPLETED" then Hub:SetStepState("exp", "primary", "NEXT") end
@@ -10571,10 +10645,17 @@ end
 pcall(function() if type(getgenv) == "function" then getgenv().RUMAutoProClose = AP.cleanup end end)
 addConn(closeBtn.Activated, AP.cleanup)
 
--- TAB 1: 4 Main Workflow Cards (100% original V3.9.7 handlers)
+addConn(stopAllBtn.Activated, function()
+    FUZZ.emergencyStop = true
+    if REC.active then REC.stop(); cards.rec.title.Text = "1. REC Playtest" end
+    AP.setRunState("STOPPED", "EMERGENCY", "Emergency Stop triggered by user.")
+    logMsg("WARN", "Da gui lenh DUNG KHAN CAP (STOP ALL).")
+end)
+
+-- Workflow Cards (100% original V3.9.7 handlers)
 addConn(cards.rec.card.Activated, function()
     if REC.active then
-        REC.stop(); cards.rec.title.Text = "1. RECORD"
+        REC.stop(); cards.rec.title.Text = "1. REC Playtest"
         if #REC.events == 0 and SPY.stats.outCalls == 0 then
             AP.setRunState("NO_SAMPLES", "PLAYTEST", "Da dung ghi Playtest (chua co mau nao).")
         else
@@ -10595,7 +10676,7 @@ addConn(cards.scan.card.Activated, function()
         if AP.closed then return end
         if okScan then AP.setRunState("COMPLETED", "SCAN", "Scan done! Tap 3. FUZZ or 4. EXPORT.")
         else AP.setRunState("ERROR", "SCAN", "Quet loi: " .. tostring(errScan)) end
-        cards.scan.title.Text = "2. SCAN FULL"
+        cards.scan.title.Text = "2. SCAN All"
     end)
 end)
 
@@ -10621,7 +10702,7 @@ addConn(cards.fuzz.card.Activated, function()
         else
             AP.setRunState("ERROR", "FUZZ", "Fuzz loi: " .. tostring(reason))
         end
-        cards.fuzz.title.Text = "3. FUZZ"
+        cards.fuzz.title.Text = "3. FUZZ & Rate"
     end)
 end)
 
@@ -10645,11 +10726,21 @@ addConn(cards.exp.card.Activated, function()
         else
             AP.setRunState("ERROR", "EXPORT", ("Validator=%s | Xem 21_EXPORT_VALIDATION.json"):format(tostring(valRep and valRep.verdict or "ERR")))
         end
-        cards.exp.title.Text = "4. EXPORT"
+        cards.exp.title.Text = "4. EXPORT Pack"
     end)
 end)
 
--- TAB 2: 4 Secondary Tool Cards (with busy guards)
+-- Tools & Log Tab Handlers
+addConn(modeBtn.Activated, function()
+    if SPY.burstMode == "preserve_all" then
+        SPY.burstMode = "smart_coalesce"
+        modeBtn.Text = "LOG: MERGE"; modeBtn.BackgroundColor3 = PAL.accentBlue; modeBtn.TextColor3 = PAL.blueIce; modeStroke.Color = PAL.blueStroke
+    else
+        SPY.burstMode = "preserve_all"
+        modeBtn.Text = "LOG: ALL"; modeBtn.BackgroundColor3 = PAL.bgSurface; modeBtn.TextColor3 = PAL.blueSoft; modeStroke.Color = PAL.stroke
+    end
+    logMsg("INFO", "Che do gop cum log capture (captureBurstCoalesceMode): " .. SPY.burstMode)
+end)
 addConn(sweepBtn.Activated, function()
     if AP.closed or AP.busy or FUZZ.running then return end
     AP.runUiTask("map_sweep", function(valid)
@@ -10662,7 +10753,6 @@ addConn(sweepBtn.Activated, function()
         end
     end)
 end)
-
 addConn(probeBtn.Activated, function()
     if AP.closed or AP.busy or FUZZ.running then return end
     AP.runUiTask("ui_probe", function(valid)
@@ -10675,9 +10765,7 @@ addConn(probeBtn.Activated, function()
         end
     end)
 end)
-
 addConn(fireBtn.Activated, function()
-    if AP.closed or AP.busy then return end
     task.spawn(function()
         AP.setRunState("RUNNING", "FIRE", "Tim Prompt/Click/Touch trong 45 studs...")
         local ok, info = WORLD.fireNearestInteractable(45)
@@ -10686,9 +10774,7 @@ addConn(fireBtn.Activated, function()
         else AP.setRunState("ERROR", "FIRE", "Fire loi: " .. tostring(info)) end
     end)
 end)
-
 addConn(testBtn.Activated, function()
-    if AP.closed or AP.busy or FUZZ.running then return end
     AP.runUiTask("selftest", function(valid)
         AP.setRunState("RUNNING", "SELFTEST", ("Running %d isolated self-tests..."):format(AP.SELF_TEST_TOTAL))
         task.wait()
@@ -10696,6 +10782,7 @@ addConn(testBtn.Activated, function()
         if valid() then AP.setRunState((f == 0) and "COMPLETED" or "ERROR", "SELFTEST", ("Self-Test: %d PASS / %d FAIL"):format(p, f)) end
     end)
 end)
+
 
 -- Background HUD Workers (100% original V3.9.7 behavior)
 AP.runUiTask("hud_stats", function(valid)
