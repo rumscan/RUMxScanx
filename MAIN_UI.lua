@@ -101,11 +101,13 @@ function Safe.IsSafeState()
     return true
 end
 
--- Lớp 3.3: Tìm RemoteEvent an toàn (không gọi bừa remote không tồn tại)
+-- Lớp 3.3: Tìm Remote an toàn (đệ quy cả thư mục con + hỗ trợ RemoteEvent/RemoteFunction/UnreliableRemoteEvent)
 function Safe.FindRemote(parent, name)
     if typeof(parent) ~= "Instance" or type(name) ~= "string" then return nil end
-    local remote = parent:FindFirstChild(name)
-    if remote and remote:IsA("RemoteEvent") then return remote end
+    local remote = parent:FindFirstChild(name, true)
+    if remote and (remote:IsA("RemoteEvent") or remote:IsA("RemoteFunction") or remote:IsA("UnreliableRemoteEvent")) then
+        return remote
+    end
     return nil
 end
 
@@ -120,8 +122,8 @@ local function safeDbg(level, detail, remoteObj)
         end
     end)
 end
-function Safe.Fire(remote, ...)
-    if typeof(remote) ~= "Instance" or not remote:IsA("RemoteEvent") then
+local function safeFireCore(remote, customMinGap, ...)
+    if typeof(remote) ~= "Instance" or not (remote:IsA("RemoteEvent") or remote:IsA("UnreliableRemoteEvent")) then
         safeDbg("WARN", "Blocked: remote is nil or not a RemoteEvent", remote)
         return false, "invalid_remote"
     end
@@ -131,12 +133,18 @@ function Safe.Fire(remote, ...)
             return false, "unsafe_state"
         end
         local now = os.clock()
-        local gap = Safe.minGap + math.random() * 0.4 -- 0.8-1.2s ngẫu nhiên
-        if Safe.lastCall[remote] and (now - Safe.lastCall[remote]) < gap then
-            safeDbg("WARN", string.format("Rate-limited (%.2fs < %.2fs)", now - Safe.lastCall[remote], gap), remote)
+        local baseGap = tonumber(customMinGap) or Safe.minGap or 0.8
+        local gap = baseGap + (customMinGap and 0 or (math.random() * 0.4))
+        local firstArg = select(1, ...)
+        local t1 = type(firstArg)
+        local key = (t1 == "string" or t1 == "number" or t1 == "boolean")
+            and (tostring(remote:GetFullName()) .. "::" .. tostring(firstArg))
+            or remote
+        if Safe.lastCall[key] and (now - Safe.lastCall[key]) < gap then
+            safeDbg("WARN", string.format("Rate-limited (%.2fs < %.2fs)", now - Safe.lastCall[key], gap), remote)
             return false, "rate_limited"
         end
-        Safe.lastCall[remote] = now
+        Safe.lastCall[key] = now
     end
     local ok, err = pcall(remote.FireServer, remote, ...)
     if not ok then
@@ -144,6 +152,14 @@ function Safe.Fire(remote, ...)
         return false, tostring(err)
     end
     return true
+end
+
+function Safe.Fire(remote, ...)
+    return safeFireCore(remote, nil, ...)
+end
+
+function Safe.FireFast(remote, minGap, ...)
+    return safeFireCore(remote, math.max(0.05, tonumber(minGap) or 0.1), ...)
 end
 
 -- Lớp 2.2: Delay ngẫu nhiên giống người thật
@@ -244,8 +260,6 @@ local player = Players.LocalPlayer
 -- When a client supports local custom images it can display that PNG without Asset IDs.
 -- Optional remote URL is checked as IMAGE BYTES only and is never used as script.
 local imageStatus = "Waiting for image loader"
-local brandUri = ""
-local brandLogo, brandWelcome, brandFallback
 -- Fast base64: native executor decoder first, then a table-driven Lua fallback
 -- (old version scanned the alphabet per character and was very slow on big images).
 local B64 = {}
@@ -288,65 +302,6 @@ local function decodeBase64(data)
     end
     return table.concat(out)
 end
-local function logoContent_UNUSED(uri)
-    if brandLogo and brandLogo.Parent then brandLogo.Image=uri;brandLogo.Visible=true end
-    if brandWelcome and brandWelcome.Parent then brandWelcome.Image=uri;brandWelcome.Visible=true end
-    if brandFallback and brandFallback.Parent then brandFallback.Visible=false end
-end
-local function initializeBrandAsset_UNUSED()
-    if CONFIG.LOGO_IMAGE_ID>0 then
-        brandUri="rbxassetid://"..tostring(CONFIG.LOGO_IMAGE_ID)
-        imageStatus="Roblox asset ID configured"
-        logoContent(brandUri)
-        return
-    end
-    local assetLoader = type(getcustomasset)=="function" and getcustomasset
-        or type(getsynasset)=="function" and getsynasset or nil
-    if type(writefile)~="function" or not assetLoader then
-        imageStatus="No custom-image API. Upload logo to Roblox and set LOGO_IMAGE_ID"
-        return
-    end
-    local pngBytes=decodeBase64(BUNDLED_LOGO_BASE64)
-    if pngBytes:sub(1,8)~="\137PNG\r\n\26\n" then
-        imageStatus="Embedded logo failed PNG validation"
-        return
-    end
-    local path="RUMScript_Logo_v5.png"
-    local ok, result=pcall(function()
-        writefile(path,pngBytes)
-        return assetLoader(path)
-    end)
-    if not ok or type(result)~="string" or result=="" then
-        imageStatus="Custom-image loader failed: "..tostring(result)
-        return
-    end
-    brandUri=result
-    imageStatus="Embedded user logo URI assigned (visual render unverified)"
-    logoContent(brandUri)
-    -- Try the user-supplied site URL as an optional enhancement. It may return 406.
-    -- Only accept real PNG bytes, never scripts or other content.
-    if CONFIG.LOGO_URL~="" then
-        task.spawn(function()
-            local fetched, response=pcall(function() return game:HttpGet(CONFIG.LOGO_URL) end)
-            if not fetched or type(response)~="string" or #response<8
-              or #response>4*1024*1024 or response:sub(1,8)~="\137PNG\r\n\26\n" then
-                return -- Keep the embedded logo, not a blank image.
-            end
-            local success, newUri=pcall(function()
-                writefile("RUMScript_Logo_Web_261117.png",response)
-                return assetLoader("RUMScript_Logo_Web_261117.png")
-            end)
-            if success and type(newUri)=="string" and newUri~="" then
-                brandUri=newUri
-                imageStatus="Website PNG URI assigned (visual render unverified)"
-                logoContent(brandUri)
-            end
-        end)
-    end
-end
-
-local windowConnections = {}
-local pageConnections = {}
 local allConnections = {}
 local noclipConnection = nil
 local savedCollisions = setmetatable({}, {__mode = "k"})
@@ -355,14 +310,6 @@ local originalMovement = setmetatable({}, {__mode = "k"})
 local savedShadows = Lighting.GlobalShadows
 local graphicsRevision = 0
 local saveRevision = 0
-local screen, main, openButton
-local pageFrame, pageName = nil, "Home"
-local windowScale
-local debugOpen = false
-local debugPanel
-local debugText
-local refreshPage
-local onCharacter
 local alive = true
 
 local function connect(signal, fn, scope)
@@ -392,7 +339,7 @@ local defaults = {
     infJump = false, fly = false, flySpeed = 50, gravity = 196,
     fullbright = false, clickTP = false, showStats = false,
     lang = "en", debugConsole = true, debugOn = false,
-    safeMode = true, autoRest = true,
+    safeMode = true, autoRest = true, safeMinGap = 8,
 }
 local settings = table.clone(defaults)
 local capability = {
@@ -507,6 +454,7 @@ loadSettings()
 settings.debugOn = false -- Debug always starts OFF
 Safe.enabled = settings.safeMode ~= false
 Safe.autoRest = settings.autoRest ~= false
+Safe.minGap = math.clamp((tonumber(settings.safeMinGap) or 8) / 10, 0.1, 3.0)
 featureStatus["Safe Mode"] = Safe.enabled and ("On (Executor: " .. Safe.executor .. ")") or "Off"
 featureStatus["Auto Rest"] = Safe.autoRest and "On (5-10m every 60m)" or "Off"
 -- Set by the queued loader after an auto-execute teleport so the chain keeps going
@@ -1183,6 +1131,11 @@ local function setOption(key, value)
         Safe.autoRest = value == true
         if Safe.autoRest then Safe.startTime = os.clock() end
         status("Auto Rest", Safe.autoRest and "On (5-10m every 60m)" or "Off")
+    elseif key == "safeMinGap" then
+        local v = math.clamp(tonumber(value) or 8, 1, 30)
+        settings.safeMinGap = v
+        Safe.minGap = v / 10
+        status("Safe Mode", string.format("MinGap=%.1fs (Executor: %s)", Safe.minGap, Safe.executor))
     elseif key == "autoSave" and value and not capability.save then
         ok, message = false, "This client cannot save files"
     end
@@ -1944,7 +1897,7 @@ do
  local sameServer = type(prev) == 'table' and ((prev.placeId == game.PlaceId and prev.jobId == game.JobId)
   or (prev.placeId == nil and globalEnv.RUM_V18_ACTIVE == true))
  if type(prev) == 'table' and prev ~= UI and sameServer and type(prev.FeatureControls) == 'table' then
-  for _, e in ipairs(prev.FeatureControls) do table.insert(UI.FeatureControls, e) end
+  for _, e in ipairs(prev.FeatureControls) do e._adopted = true; table.insert(UI.FeatureControls, e) end
   for _, t in ipairs(prev.FeatureTabs or {}) do table.insert(UI.FeatureTabs, t) end
   UI.adopted = #UI.FeatureControls
   if type(prev.Safe) == 'table' then
@@ -4149,8 +4102,15 @@ function pages.Settings()
  section('Safety')
  settingToggle('Safe Mode', 'Rate limit remotes, human delay, 2s TP cooldown & safe state checks', 'safeMode')
  settingToggle('Auto Rest', 'Pause auto loops 5-10 min after 1 hour (via UI.Safe.CheckRest)', 'autoRest')
+ sliderRow('Safe Min Gap (x0.1s)', 1, 30, 1, function() return settings.safeMinGap end,
+  function(v) applySetting('safeMinGap', v) end)
+ actionRow('Stop All Features', 'Turn off every active game-script toggle immediately', 'Stop All', function()
+  local n = UI.StopAllFeatures()
+  say('Stopped ' .. tostring(n) .. ' active feature(s)')
+ end, true)
  section('Debug')
  settingToggle('Debug', 'Off by default. On = scan UI, state and errors (remote hook stays off)', 'debugOn')
+ settingToggle('Capture console errors', 'Record script errors from the executor console', 'debugConsole')
  actionRow('Debug data', #dbg.errors .. ' error(s) captured. View and copy what was collected', 'View', function() showDebug() end)
 end
 
@@ -4344,11 +4304,27 @@ UI.featureFile = featFile
 local function registerEntry(entry)
  for i, e in ipairs(UI.FeatureControls) do
   if e.kind == entry.kind and e.tab == entry.tab and e.name == entry.name then
+   local wasAdopted = (e._adopted == true)
    UI.FeatureControls[i] = entry
-   return
+   return true, wasAdopted
   end
  end
  table.insert(UI.FeatureControls, entry)
+ return false, false
+end
+
+function UI.StopAllFeatures()
+ local stopped = 0
+ for _, e in ipairs(UI.FeatureControls) do
+  if e.kind == 'toggle' and e.value == true then
+   e.value = false
+   stopped = stopped + 1
+   pcall(featChanged, e)
+   pcall(runCb, e, false)
+  end
+ end
+ if UI.isFeatureTab(currentPage) then pcall(UI.show, currentPage) end
+ return stopped
 end
 local function ensureFeatureTab(tabName)
  if pages[tabName] then return false end -- built-in page: no extra sidebar tab
@@ -4365,10 +4341,12 @@ function UI.AddToggle(opts)
  opts = opts or {}
  local entry = {kind = 'toggle', tab = opts.Tab or 'Features', name = opts.Name or 'Toggle',
   value = opts.Default == true, callback = opts.Callback}
- registerEntry(entry)
+ local replaced, wasAdopted = registerEntry(entry)
  local saved = featSaved(entry)
  if type(saved) == 'boolean' then entry.value = saved end
- if entry.value and entry.callback then task.defer(function() runCb(entry, true) end) end
+ if entry.value and entry.callback and not (replaced and wasAdopted) then
+  task.defer(function() runCb(entry, true) end)
+ end
  onFeatureRegistered(entry)
  return entry
 end
