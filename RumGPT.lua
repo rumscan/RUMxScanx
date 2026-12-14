@@ -1,5 +1,5 @@
 -- =====================================================================
--- RUM AUTO PRO x SCANxGemini V4.0.2 OBSIDIAN UX (Isolated SelfTest Cleanup, Static Module Gap Fix, 1000-Script Source Cap)
+-- RUM AUTO PRO x SCANxGemini V4.0.3 OBSIDIAN UX (Exact Playtest Coordinates on Events, Remotes & Hotspots)
 -- Unified master build combining:
 --   * GPT V3.4 Standard Base: UTF-8 multi-byte safeJsonText, persisted UiSettings,
 --     generation-tracked UiTasks lifecycle, clean teardown report, buffer cleanup
@@ -196,7 +196,7 @@ do
 end
 
 local AP = {
-    VERSION = "4.0.2-obsidian-pro",
+    VERSION = "4.0.3-obsidian-pro",
     SELF_TEST_TOTAL = 85,
     PLACE_ID = game.PlaceId,
     UNIVERSE_ID = (function() local ok, v = pcall(function() return game.GameId end); return ok and tonumber(v) or 0 end)(),
@@ -2855,7 +2855,7 @@ local function getRemoteStat(cPath, luauPath, cls, method, inst)
             className = cls, methods = {}, callsOut = 0, eventsIn = 0, returnsCaptured = 0,
             times = {}, subCommands = {}, argSchema = {}, sampleCalls = {}, sampleReturns = {},
             sampleIncoming = {}, bufferInfos = {}, decodedChains = {}, stateDiffKeys = {},
-            triggers = {}, callers = {}, failureNotices = {}, lastOutEntry = nil,
+            triggers = {}, callers = {}, failureNotices = {}, lastOutEntry = nil, exactPositions = {},
             clientConnections = 0,
         }
         SPY.byRemote[cPath] = r
@@ -2960,14 +2960,26 @@ local function recordOutgoing(method, via, remote, ...)
             r.lastSnapSubCmd = subCmd
             PERF.recordSnapshotMs((os.clock() - tSnap0) * 1000)
         end
-        local pPos = nil
-        pcall(function()
-            local ch = LocalPlayer.Character
-            local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
-            if hrp and typeof(hrp.Position) == "Vector3" then
-                pPos = { x = U.round(hrp.Position.X, 1), y = U.round(hrp.Position.Y, 1), z = U.round(hrp.Position.Z, 1) }
-            end
-        end)
+        local function getExactCharPos()
+            local outPos = nil
+            pcall(function()
+                local ch = LocalPlayer.Character
+                if not ch then return end
+                local hrp = ch:FindFirstChild("HumanoidRootPart") or ch.PrimaryPart
+                local v = nil
+                if hrp and typeof(hrp.CFrame) == "CFrame" then v = hrp.CFrame.Position
+                elseif hrp and typeof(hrp.Position) == "Vector3" then v = hrp.Position
+                elseif ch:IsA("Model") then
+                    local okPv, pv = pcall(function() return ch:GetPivot() end)
+                    if okPv and typeof(pv) == "CFrame" then v = pv.Position end
+                end
+                if typeof(v) == "Vector3" and v.X == v and v.Y == v and v.Z == v then
+                    outPos = { x = U.round(v.X, 2), y = U.round(v.Y, 2), z = U.round(v.Z, 2) }
+                end
+            end)
+            return outPos
+        end
+        local pPos = getExactCharPos()
         local numericArgs = nil
         for ai = 1, math.min(rawArgs.n, 6) do
             local av = clonedArgs[ai]
@@ -3012,6 +3024,9 @@ local function recordOutgoing(method, via, remote, ...)
             hadActualRewardGain = false,
         }
         TRACE.registerHook(evId, nextSeq, tRelNow, cPath, method, subCmd, false)
+        if pPos and #r.exactPositions < 15 then
+            r.exactPositions[#r.exactPositions + 1] = { t = tRelNow, subCommand = subCmd, pos = pPos }
+        end
         created = entry
         r.lastOutEntry = entry
         SPY.logs[#SPY.logs + 1] = entry
@@ -4537,10 +4552,19 @@ AP.Recorder = REC
 function REC.push(kind, path, detail)
     if not REC.active or AP.closed then return end
     local now = os.clock()
+    local curPos = nil
+    pcall(function()
+        local ch = LocalPlayer.Character
+        local root = ch and (ch:FindFirstChild("HumanoidRootPart") or ch.PrimaryPart)
+        local v = (root and typeof(root.CFrame) == "CFrame" and root.CFrame.Position) or (root and root.Position) or nil
+        if typeof(v) == "Vector3" and v.X == v and v.Y == v and v.Z == v then
+            curPos = { x = U.round(v.X, 2), y = U.round(v.Y, 2), z = U.round(v.Z, 2) }
+        end
+    end)
     if kind == "buttonClick" or kind == "promptTriggered" or kind == "clickDetector" or kind == "toolActivated" then
-        STATE.lastAction = { clock = now, kind = kind, path = path, label = type(detail) == "table" and (detail.label or detail.actionText) or tostring(detail or "") }
+        STATE.lastAction = { clock = now, kind = kind, path = path, label = type(detail) == "table" and (detail.label or detail.actionText) or tostring(detail or ""), pos = curPos }
     end
-    REC.events[#REC.events + 1] = { t = U.round(now - REC.startedAt, 3), clock = now, kind = kind, path = path, detail = detail }
+    REC.events[#REC.events + 1] = { t = U.round(now - REC.startedAt, 3), clock = now, kind = kind, path = path, pos = curPos, detail = detail }
     if #REC.events > REC.maxEvents then
         table.remove(REC.events, 1)
         LOSS.record("playtestDropped", "maxEvents_cap", 1)
@@ -8047,25 +8071,34 @@ do
         for _, e in ipairs(logs or SPY.logs) do
             if type(e) == "table" and type(e.playerPos) == "table" and type(e.remote) == "string" then
                 local p = e.playerPos
-                local qx = math.floor((tonumber(p.x) or 0) / 5 + 0.5) * 5
-                local qy = math.floor((tonumber(p.y) or 0) / 5 + 0.5) * 5
-                local qz = math.floor((tonumber(p.z) or 0) / 5 + 0.5) * 5
+                local px, py, pz = tonumber(p.x) or 0, tonumber(p.y) or 0, tonumber(p.z) or 0
+                local qx = math.floor(px / 5 + 0.5) * 5
+                local qy = math.floor(py / 5 + 0.5) * 5
+                local qz = math.floor(pz / 5 + 0.5) * 5
                 local bk = ("%d,%d,%d"):format(qx, qy, qz)
                 local rb = byRemote[e.remote]
                 if not rb then rb = {}; byRemote[e.remote] = rb end
                 local c = rb[bk]
-                if not c then c = { pos = { x = qx, y = qy, z = qz }, calls = 0 }; rb[bk] = c end
+                if not c then c = { pos = { x = qx, y = qy, z = qz }, exactPos = { x = U.round(px, 2), y = U.round(py, 2), z = U.round(pz, 2) }, _sx = px, _sy = py, _sz = pz, calls = 0 }; rb[bk] = c end
                 c.calls = c.calls + 1
+                if c.calls > 1 then
+                    c._sx, c._sy, c._sz = c._sx + px, c._sy + py, c._sz + pz
+                    c.exactPos = { x = U.round(c._sx / c.calls, 2), y = U.round(c._sy / c.calls, 2), z = U.round(c._sz / c.calls, 2) }
+                end
                 local gb = globalBuckets[bk]
-                if not gb then gb = { pos = { x = qx, y = qy, z = qz }, calls = 0, remotes = {} }; globalBuckets[bk] = gb end
+                if not gb then gb = { pos = { x = qx, y = qy, z = qz }, exactPos = { x = U.round(px, 2), y = U.round(py, 2), z = U.round(pz, 2) }, _sx = px, _sy = py, _sz = pz, calls = 0, remotes = {} }; globalBuckets[bk] = gb end
                 gb.calls = gb.calls + 1
+                if gb.calls > 1 then
+                    gb._sx, gb._sy, gb._sz = gb._sx + px, gb._sy + py, gb._sz + pz
+                    gb.exactPos = { x = U.round(gb._sx / gb.calls, 2), y = U.round(gb._sy / gb.calls, 2), z = U.round(gb._sz / gb.calls, 2) }
+                end
                 gb.remotes[e.remote] = (gb.remotes[e.remote] or 0) + 1
             end
         end
         local perRemote = {}
         for rp, buckets in pairs(byRemote) do
             local arr = {}
-            for _, c in pairs(buckets) do arr[#arr + 1] = c end
+            for _, c in pairs(buckets) do arr[#arr + 1] = { pos = c.pos, exactPos = c.exactPos, calls = c.calls } end
             table.sort(arr, function(a, b) return a.calls > b.calls end)
             while #arr > 5 do arr[#arr] = nil end
             perRemote[#perRemote + 1] = { remote = rp, hotspots = arr }
@@ -8076,7 +8109,7 @@ do
             for rp, cnt in pairs(gb.remotes) do topRems[#topRems + 1] = { remote = rp, calls = cnt } end
             table.sort(topRems, function(a, b) return a.calls > b.calls end)
             while #topRems > 4 do topRems[#topRems] = nil end
-            globalList[#globalList + 1] = { pos = gb.pos, calls = gb.calls, topRemotes = topRems }
+            globalList[#globalList + 1] = { pos = gb.pos, exactPos = gb.exactPos, calls = gb.calls, topRemotes = topRems }
         end
         table.sort(globalList, function(a, b) return a.calls > b.calls end)
         while #globalList > 15 do globalList[#globalList] = nil end
@@ -8771,6 +8804,7 @@ local function buildRemoteSummaryAndStarter(customRemotesList)
                 rateLimitSource = (burstInfo and burstInfo.status == "MEASURED") and "BURST_BINARY_SEARCH_MEASURED" or "PASSIVE_MEDIAN_ESTIMATE",
                 bufferInfos = (#r.bufferInfos > 0) and r.bufferInfos or nil,
                 decodedChains = (#r.decodedChains > 0) and r.decodedChains or nil,
+                exactPositions = (#(r.exactPositions or {}) > 0) and r.exactPositions or nil,
                 sampleCalls = r.sampleCalls, sampleReturns = r.sampleReturns, sampleIncoming = r.sampleIncoming,
                 stateDiffKeys = r.stateDiffKeys, triggers = r.triggers, callers = r.callers,
                 failureNotices = r.failureNotices, preconditions = preconds,
@@ -9165,7 +9199,7 @@ function AP.exportAll(opts)
             leanLogs[i] = {
                 eventId = e.eventId, seq = e.seq, t = e.t, method = e.method, via = e.via, remote = e.remote,
                 subCommand = e.subCommand, correlationToken = e.correlationToken, argsN = e.argsN, argsLuau = e.argsLuau,
-                caller = e.caller, trigger = e.trigger, returnLuau = e.returnLuau, invokeMs = e.invokeMs, invokeError = e.invokeError,
+                playerPos = e.playerPos, caller = e.caller, trigger = e.trigger, returnLuau = e.returnLuau, invokeMs = e.invokeMs, invokeError = e.invokeError,
                 outcome = e.outcome, evidenceTier = e.evidenceTier or "NONE", overlapCallsInWindow = e.overlapCallsInWindow or 0,
                 failureReason = e.failureReason, rewardNotice = e.rewardNotice, hadRewardNotice = e.hadRewardNotice == true,
                 hadActualRewardGain = e.hadActualRewardGain == true, stateDiff = e.stateDiff, coalescedCount = e.coalescedCount,
@@ -10425,7 +10459,7 @@ label(dragHandle, "RUM AUTO PRO", UDim2.fromOffset(26, 0), UDim2.fromOffset(112,
 local verPill = mk("TextLabel", dragHandle, {
     Position = UDim2.fromOffset(138, 10), Size = UDim2.fromOffset(92, 18),
     BackgroundColor3 = PAL.bgSurface, Font = Enum.Font.GothamBold, TextSize = 9,
-    TextColor3 = PAL.greenSoft, Text = "V4.0.2 OBSIDIAN", BorderSizePixel = 0,
+    TextColor3 = PAL.greenSoft, Text = "V4.0.3 OBSIDIAN", BorderSizePixel = 0,
 })
 rounded(verPill, 5); border(verPill)
 
@@ -10636,7 +10670,7 @@ pillRound(pill); border(pill)
 local pillScale = mk("UIScale", pill, { Scale = 1 })
 local dot = mk("Frame", pill, { Position = UDim2.fromOffset(9, 11), Size = UDim2.fromOffset(6, 6), BackgroundColor3 = PAL.greenSoft, BorderSizePixel = 0 })
 pillRound(dot)
-local miniLabel = label(pill, "V4.0.2 | 0%", UDim2.fromOffset(20, 0), UDim2.new(1, -24, 1, -2), 10, PAL.text, true)
+local miniLabel = label(pill, "V4.0.3 | 0%", UDim2.fromOffset(20, 0), UDim2.new(1, -24, 1, -2), 10, PAL.text, true)
 miniLabel.TextTruncate = Enum.TextTruncate.AtEnd
 local miniTrack = mk("Frame", pill, { Position = UDim2.new(0, 0, 1, -2), Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = PAL.bgSurfaceHov, BorderSizePixel = 0 })
 local miniFill = mk("Frame", miniTrack, { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = PAL.accentGreen, BorderSizePixel = 0 })
@@ -10754,7 +10788,7 @@ function Hub:SetProgress(pct, title, desc, badge, waiting)
     else
         progFill.BackgroundColor3 = PAL.accentGreen; miniFill.BackgroundColor3 = PAL.accentGreen
         badgeLbl.BackgroundColor3 = PAL.bgSurfaceHov; badgeLbl.TextColor3 = PAL.greenSoft; dot.BackgroundColor3 = PAL.greenSoft
-        miniLabel.Text = string.format("V4.0.2 | %d%%", pct)
+        miniLabel.Text = string.format("V4.0.3 | %d%%", pct)
     end
     local phase = AP.runState.phase
     if AP.runState.state == "RUNNING" and phase ~= "PLAYTEST" then
@@ -11370,9 +11404,9 @@ else
         local pN = (okZ and zc == 1 and 1 or 0) + (okH and 1 or 0) + (okS and 1 or 0)
         AP.lastSelfTestReport = { status = (pN == 3) and "SMOKE_PASS_3_OF_3" or "SMOKE_FAIL", executedAtUtc = U.utc(), total = AP.SELF_TEST_TOTAL, executed = 3, pass = pN, fail = 3 - pN, scope = "BOOT_SMOKE_ONLY", results = {} }
     end)
-    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V4.0.2 Obsidian.")
+    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V4.0.3 Obsidian.")
 end
-logMsg("INFO", ("RUM AutoPro x SCANxGPT V4.0.2 Obsidian ready! UI=%s | Exec=%s | Dir=%s"):format(
+logMsg("INFO", ("RUM AutoPro x SCANxGPT V4.0.3 Obsidian ready! UI=%s | Exec=%s | Dir=%s"):format(
     tostring(AP.UI_CONTAINER_KIND), tostring(AP.executorCaps and AP.executorCaps.executor or "?"), tostring(FS.ensureDir())))
 
 -- V3.9.8 Pre-Teleport auto-flush & Old Spill cleanup (keep latest 2)
