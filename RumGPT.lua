@@ -1,5 +1,5 @@
 -- =====================================================================
--- RUM AUTO PRO x SCANxGemini V4.0 OBSIDIAN UX (SubCommand Schema, Deep Buffer, Server CD vs Anim, UniverseId)
+-- RUM AUTO PRO x SCANxGemini V4.0.2 OBSIDIAN UX (Isolated SelfTest Cleanup, Static Module Gap Fix, 1000-Script Source Cap)
 -- Unified master build combining:
 --   * GPT V3.4 Standard Base: UTF-8 multi-byte safeJsonText, persisted UiSettings,
 --     generation-tracked UiTasks lifecycle, clean teardown report, buffer cleanup
@@ -196,7 +196,7 @@ do
 end
 
 local AP = {
-    VERSION = "4.0.0-obsidian-pro",
+    VERSION = "4.0.2-obsidian-pro",
     SELF_TEST_TOTAL = 85,
     PLACE_ID = game.PlaceId,
     UNIVERSE_ID = (function() local ok, v = pcall(function() return game.GameId end); return ok and tonumber(v) or 0 end)(),
@@ -467,9 +467,40 @@ end
 
 function U.redact(text)
     text = tostring(text or "")
-    text = text:gsub("_|WARNING:%-DO%-NOT%-SHARE%-THIS[^%s\"\\]*", "[REDACTED_COOKIE]")
-    text = text:gsub("Bearer%s+[%w%-%._~%+/]+=*", "Bearer [REDACTED]")
-    text = text:gsub("[%w%._%%%+%-]+@[%w%-]+%.[%w%.%-]+", "[REDACTED_EMAIL]")
+    if text:find("_|WARNING:", 1, true) then
+        text = text:gsub("_|WARNING:%-DO%-NOT%-SHARE%-THIS[^%s\"\\]*", "[REDACTED_COOKIE]")
+    end
+    if text:find("Bearer", 1, true) then
+        text = text:gsub("Bearer%s+[%w%-%._~%+/]+=*", "Bearer [REDACTED]")
+    end
+    if text:find("@", 1, true) then
+        local out, pos, len = {}, 1, #text
+        while pos <= len do
+            local at = text:find("@", pos, true)
+            if not at then
+                out[#out + 1] = text:sub(pos)
+                break
+            end
+            local l = at - 1
+            local minL = math.max(pos, at - 64)
+            while l >= minL and text:sub(l, l):match("[%w%._%%%+%-]") do l = l - 1 end
+            local emailStart = l + 1
+            local r = at + 1
+            local maxR = math.min(len, at + 128)
+            while r <= maxR and text:sub(r, r):match("[%w%.%-]") do r = r + 1 end
+            local emailEnd = r - 1
+            local cand = text:sub(emailStart, emailEnd)
+            if emailStart < at and emailEnd > at and cand:match("^[%w%._%%%+%-]+@[%w%-]+%.[%w%.%-]+$") then
+                if emailStart > pos then out[#out + 1] = text:sub(pos, emailStart - 1) end
+                out[#out + 1] = "[REDACTED_EMAIL]"
+                pos = emailEnd + 1
+            else
+                out[#out + 1] = text:sub(pos, at)
+                pos = at + 1
+            end
+        end
+        text = table.concat(out)
+    end
     return text
 end
 
@@ -696,9 +727,15 @@ for i = 0, 255 do
 end
 function ZIP.crc32(str)
     local c = 0xFFFFFFFF
+    local lastYield = os.clock()
+    local canWait = (type(task) == "table" and type(task.wait) == "function")
     for i = 1, #str do
         local b = string.byte(str, i)
         c = bit32.bxor(CRC_TBL[bit32.band(bit32.bxor(c, b), 0xFF)], bit32.rshift(c, 8))
+        if canWait and i % 32768 == 0 and (os.clock() - lastYield) >= 0.012 then
+            task.wait()
+            lastYield = os.clock()
+        end
     end
     return bit32.bxor(c, 0xFFFFFFFF)
 end
@@ -1965,16 +2002,25 @@ function SER.decodePayloadChain(val)
             local parsed = U.jdec(tr)
             if type(parsed) == "table" then dec, codec = parsed, "json" end
         end
+        local function isMostlyPrintableText(s)
+            if type(s) ~= "string" or #s == 0 then return false end
+            local okC, lim = 0, math.min(#s, 128)
+            for idx = 1, lim do
+                local bt = string.byte(s, idx)
+                if (bt >= 32 and bt <= 126) or bt == 9 or bt == 10 or bt == 13 then okC = okC + 1 end
+            end
+            return (okC / lim) >= 0.85
+        end
         if not dec and #cur >= 8 and #cur % 4 == 0 and cur:match("^[A-Za-z0-9+/=]+$") then
             local b = decodeBase64Safe(cur)
-            if b and #b > 0 and b ~= cur then dec, codec = b, "base64" end
+            if b and #b > 0 and b ~= cur and isMostlyPrintableText(b) then dec, codec = b, "base64" end
         end
         if not dec and #cur >= 6 and #cur % 2 == 0 and cur:match("^[0-9a-fA-F]+$") then
             local h = decodeHexSafe(cur)
-            if h and #h > 0 and h ~= cur then dec, codec = h, "hex" end
+            if h and #h > 0 and h ~= cur and isMostlyPrintableText(h) then dec, codec = h, "hex" end
         end
         if not dec then break end
-        steps[#steps + 1] = { step = d, codec = codec, preview = (type(dec) == "table") and "table_decoded" or tostring(dec):sub(1, 100) }
+        steps[#steps + 1] = { step = d, codec = codec, preview = (type(dec) == "table") and "table_decoded" or U.safeJsonText(tostring(dec):sub(1, 100)) }
         cur = dec
     end
     return (#steps > 0) and { steps = steps, finalType = typeof(cur) } or nil
@@ -5001,7 +5047,7 @@ function SRC.scanAll(progressCb)
 
     table.sort(list, function(a, b) if a.score ~= b.score then return a.score > b.score end; return a.path < b.path end)
     SRC.stats.discovered = #list; SRC.stats.skippedLibs = skippedLibs
-    local totalChars, tStart, limit = SRC.stats.totalChars or 0, os.clock(), math.min(#list, 600)
+    local totalChars, tStart, limit = SRC.stats.totalChars or 0, os.clock(), math.min(#list, 1000)
     local stopIdx, stopReason = nil, nil
 
     for i = 1, limit do
@@ -5174,8 +5220,42 @@ end
 
 function DATA_MOD.scanAll(progressCb)
     DATA_MOD.modules = {}
-    DATA_MOD.stats = { scanned = 0, extracted = 0, skippedUnsafe = 0, failed = 0 }
+    DATA_MOD.stats = { scanned = 0, extracted = 0, staticFallbackExtracted = 0, skippedUnsafe = 0, failed = 0 }
     DATA_MOD.safetyAudit = { schema = "RUM_MODULE_SAFETY_AUDIT_V1", capturedAtUtc = U.utc(), modules = {} }
+    local function tryStaticModuleFallback(c, risk, auditRec, methodTag)
+        local srcRec = SRC.codeMap[c.path .. "|ModuleScript"]
+        if srcRec and type(srcRec.text) == "string" and #srcRec.text > 0 then
+            local stData, cntS = {}, 0
+            for k, numStr in srcRec.text:gmatch('["\']([%w_]+)["\']%s*%]?%s*=%s*(%-?%d+%.?%d*)') do
+                if cntS < 120 and stData[k] == nil then stData[k] = tonumber(numStr); cntS = cntS + 1 end
+            end
+            for k, numStr in srcRec.text:gmatch('([%a_][%w_]*)%s*=%s*(%-?%d+%.?%d*)') do
+                if cntS < 160 and stData[k] == nil and k ~= "v1" and not k:match("^v_?u?_?%d+$") then stData[k] = tonumber(numStr); cntS = cntS + 1 end
+            end
+            for k, strVal in srcRec.text:gmatch('([%a_][%w_]*)%s*=%s*["\']([%w_%-%s]+)["\']') do
+                if cntS < 190 and stData[k] == nil and #strVal >= 2 and #strVal <= 48 and k ~= "v1" and not k:match("^v_?u?_?%d+$") then
+                    stData[k] = strVal; cntS = cntS + 1
+                end
+            end
+            if cntS > 0 then
+                DATA_MOD.modules[#DATA_MOD.modules + 1] = { path = c.path, name = c.inst.Name, risk = risk, extractionMethod = methodTag or "STATIC_SOURCE_CONSTANTS", data = stData }
+                auditRec.staticFallbackExtracted = true
+                auditRec.staticConstantsCount = cntS
+                DATA_MOD.stats.staticFallbackExtracted = DATA_MOD.stats.staticFallbackExtracted + 1
+                return true
+            end
+        end
+        local fb = extractClosureFallback(c.inst)
+        if fb and ((fb.strings and #fb.strings > 0) or (fb.numbers and #fb.numbers > 0)) then
+            local stData = { _strings = fb.strings, _numbers = fb.numbers }
+            DATA_MOD.modules[#DATA_MOD.modules + 1] = { path = c.path, name = c.inst.Name, risk = risk, extractionMethod = "CLOSURE_CONSTANTS_FALLBACK", data = stData }
+            auditRec.staticFallbackExtracted = true
+            auditRec.staticConstantsCount = #(fb.strings or {}) + #(fb.numbers or {})
+            DATA_MOD.stats.staticFallbackExtracted = DATA_MOD.stats.staticFallbackExtracted + 1
+            return true
+        end
+        return false
+    end
     local cands = {}
     for _, root in ipairs({ ReplicatedStorage, ReplicatedFirst }) do
         local okD, items = pcall(function() return root:GetDescendants() end)
@@ -5200,22 +5280,7 @@ function DATA_MOD.scanAll(progressCb)
         local auditRec = { path = c.path, risk = risk, reasons = reasons, extracted = false }
         if risk == "HIGH" or risk == "UNSAFE" then
             DATA_MOD.stats.skippedUnsafe = DATA_MOD.stats.skippedUnsafe + 1
-            -- V3.2 Static Constant Table Fallback: safely extract literal keys/numbers from decompiled source without require()
-            local srcRec = SRC.codeMap[c.path .. "|ModuleScript"]
-            if srcRec and type(srcRec.text) == "string" and #srcRec.text > 0 then
-                local stData, cntS = {}, 0
-                for k, numStr in srcRec.text:gmatch('["\']([%w_]+)["\']%s*%]?%s*=%s*(%-?%d+%.?%d*)') do
-                    if cntS < 120 and stData[k] == nil then stData[k] = tonumber(numStr); cntS = cntS + 1 end
-                end
-                for k, numStr in srcRec.text:gmatch('([%a_][%w_]*)%s*=%s*(%-?%d+%.?%d*)') do
-                    if cntS < 160 and stData[k] == nil and k ~= "v1" and not k:match("^v_?u?_?%d+$") then stData[k] = tonumber(numStr); cntS = cntS + 1 end
-                end
-                if cntS > 0 then
-                    DATA_MOD.modules[#DATA_MOD.modules + 1] = { path = c.path, name = c.inst.Name, risk = risk, extractionMethod = "STATIC_SOURCE_CONSTANTS_NO_REQUIRE", data = stData }
-                    auditRec.staticFallbackExtracted = true
-                    auditRec.staticConstantsCount = cntS
-                end
-            end
+            tryStaticModuleFallback(c, risk, auditRec, "STATIC_SOURCE_CONSTANTS_NO_REQUIRE")
         else
             if progressCb and (i % 10 == 1) then pcall(progressCb, ("Data Modules %d/%d"):format(i, limit)) end
             local done, okReq, val = false, false, nil
@@ -5224,20 +5289,26 @@ function DATA_MOD.scanAll(progressCb)
             while not done and (os.clock() - t0) < 1.5 do task.wait() end
             if not done then
                 pcall(task.cancel, th)
-                DATA_MOD.stats.failed = DATA_MOD.stats.failed + 1
                 auditRec.reasons[#auditRec.reasons + 1] = "require_timeout"
+                if not tryStaticModuleFallback(c, risk, auditRec, "STATIC_FALLBACK_AFTER_TIMEOUT") then
+                    DATA_MOD.stats.failed = DATA_MOD.stats.failed + 1
+                end
             elseif okReq and type(val) == "table" then
                 DATA_MOD.modules[#DATA_MOD.modules + 1] = { path = c.path, name = c.inst.Name, risk = risk, data = SER.toJsonSafe(val, {}, 0, { nodes = 0, maxNodes = 2500 }) }
                 DATA_MOD.stats.extracted = DATA_MOD.stats.extracted + 1
                 auditRec.extracted = true
-            else DATA_MOD.stats.failed = DATA_MOD.stats.failed + 1 end
+            else
+                if not tryStaticModuleFallback(c, risk, auditRec, "STATIC_FALLBACK_AFTER_REQUIRE_ERR") then
+                    DATA_MOD.stats.failed = DATA_MOD.stats.failed + 1
+                end
+            end
         end
         DATA_MOD.safetyAudit.modules[#DATA_MOD.safetyAudit.modules + 1] = auditRec
         if i % 8 == 0 then task.wait() end
     end
     local unextractedGaps = {}
     for _, mRec in ipairs(DATA_MOD.safetyAudit.modules) do
-        if not mRec.extracted then
+        if not mRec.extracted and not mRec.staticFallbackExtracted then
             unextractedGaps[#unextractedGaps + 1] = {
                 path = mRec.path,
                 risk = mRec.risk,
@@ -5249,7 +5320,7 @@ function DATA_MOD.scanAll(progressCb)
     DATA_MOD.safetyAudit.unextractedGapCount = #unextractedGaps
     DATA_MOD.safetyAudit.unextractedGaps = unextractedGaps
     local nI, nN = DATA_MOD.harvestFuzzSeeds()
-    logMsg("INFO", ("Data Modules: %d/%d extracted | Blocked %d HIGH/UNSAFE | Seeds: %d items + %d nums."):format(DATA_MOD.stats.extracted, limit, DATA_MOD.stats.skippedUnsafe, nI, nN))
+    logMsg("INFO", ("Data Modules: %d require + %d static/%d | Blocked %d HIGH/UNSAFE | Seeds: %d items + %d nums."):format(DATA_MOD.stats.extracted, DATA_MOD.stats.staticFallbackExtracted or 0, limit, DATA_MOD.stats.skippedUnsafe, nI, nN))
     return DATA_MOD.stats
 end
 
@@ -5293,21 +5364,26 @@ function GC_SCAN.scanNow()
     end
     local gcProbeOk = false
     if type(getgc) == "function" then
-        local okG, objs = pcall(getgc, true)
-        if not okG or type(objs) ~= "table" or #objs == 0 then
-            pcall(collectgarbage, "collect")
-            task.wait()
-            okG, objs = pcall(getgc, true)
+        local function fetchGcObjs(attempt)
+            local okG, objs = pcall(getgc, true)
+            if (not okG or type(objs) ~= "table" or #objs == 0) and attempt == 1 then
+                task.wait(0.12)
+                okG, objs = pcall(getgc, true)
+            end
             if not okG or type(objs) ~= "table" then
                 logMsg("WARN", "getgc(true) that bai, thu fallback getgc(): " .. tostring(objs))
                 okG, objs = pcall(getgc)
             end
+            return okG, objs
         end
-        if okG and type(objs) == "table" then
-            gcProbeOk = true
-            local seen = setmetatable({}, { __mode = "k" })
-            for i, obj in ipairs(objs) do
-                if AP.closed then break end
+        for gcAttempt = 1, 2 do
+            if AP.closed then break end
+            local okG, objs = fetchGcObjs(gcAttempt)
+            if okG and type(objs) == "table" then
+                gcProbeOk = true
+                local seen = setmetatable({}, { __mode = "k" })
+                for i, obj in ipairs(objs) do
+                    if AP.closed then break end
                 if type(obj) == "table" and not seen[obj] and rawget(obj, "__rumInternal") ~= true and obj ~= GC_KEYS and obj ~= STATE_FOLDERS and obj ~= INV_FOLDER_SET then
                     seen[obj] = true
                     local okR, rInst, rNm = pcall(function()
@@ -5363,10 +5439,14 @@ function GC_SCAN.scanNow()
                         end
                     end
                 end
-                if i % 1200 == 0 then task.wait() end
+                    if i % 800 == 0 then task.wait() end
+                end
+                if #gcTables > 0 or #gcRemotes > 0 then break end
+                if gcAttempt == 1 then task.wait(0.15) end
+            else
+                logMsg("WARN", "getgc khong kha dung hoac tra loi: " .. tostring(objs))
+                break
             end
-        else
-            logMsg("WARN", "getgc khong kha dung hoac tra loi: " .. tostring(objs))
         end
     end
     if not gcProbeOk and GC_SCAN.lastReport and #(GC_SCAN.lastReport.gcLiveDataTables or {}) > 0 then
@@ -6661,9 +6741,17 @@ function GPA.analyze(remotesSummary)
             downgradedByTrace = downgradedByTrace, hasFailureSignals = hasFailureSignals,
             safeToAutocall = r.safeToAutocall, safeRatePerSec = r.safeRatePerSec,
             readinessForAuto = readiness,
+            stateDiffKeys = r.stateDiffKeys,
             evidenceLogRefs = evRefs,
         }
-        ra.coreContract = AP.evaluateCoreReadinessContract(ra, SPY.logs)
+        ra.coreContract = AP.evaluateCoreReadinessContract({
+            remote = r.remote, callsOut = r.callsOut,
+            parameters = r.parameters, sampleCalls = r.sampleCalls,
+            preconditions = r.preconditions, stateDiffKeys = r.stateDiffKeys,
+            hasVerifiedPositive = hasVerifiedPositive, hasVerifiedStateDiff = hasVerified,
+            claimStatusObserved = claimStatusObserved, actualRewardObserved = actualRewardObserved,
+            hasFailureSignals = hasFailureSignals, downgradedByTrace = downgradedByTrace,
+        }, SPY.logs)
         remoteAnalysis[#remoteAnalysis + 1] = ra
         -- V3.9.8 Router SubCommand Domain Fan-Out (so Remotes.Act subCommands map to their own domains)
         local subCnt = U.count(r.subCommands)
@@ -8668,7 +8756,16 @@ local function buildRemoteSummaryAndStarter(customRemotesList)
             local entry = {
                 remote = r.remote, remoteLuauPath = r.remoteLuauPath, name = r.name, className = r.className,
                 methods = r.methods, callsOut = r.callsOut, eventsIn = r.eventsIn, returnsCaptured = r.returnsCaptured, serverPushLinkedCount = r.serverPushLinkedCount or 0,
-                clientConnections = r.clientConnections, subCommands = r.subCommands,
+                clientConnections = r.clientConnections,
+                subCommands = (function()
+                    local outSc = {}
+                    for kSc, vSc in pairs(r.subCommands or {}) do
+                        if type(vSc) == "table" then
+                            outSc[kSc] = { name = vSc.name, kind = vSc.kind, calls = vSc.calls }
+                        end
+                    end
+                    return outSc
+                end)(),
                 parameters = schemaSummary,
                 safeRatePerSec = safeRate, recommendedMinDelaySec = recDelay,
                 rateLimitSource = (burstInfo and burstInfo.status == "MEASURED") and "BURST_BINARY_SEARCH_MEASURED" or "PASSIVE_MEDIAN_ESTIMATE",
@@ -9425,6 +9522,15 @@ end
 -- 12. 40 ISOLATED RUNTIME SELF-TESTS (V2.0 + V2.1 + V2.2 + V2.3.1 + V2.4 + V2.5)
 -- =====================================================================
 function AP.runSelfTests()
+    local savedPreconds = {}
+    for k, v in pairs(FUZZ.preconditions) do savedPreconds[k] = v end
+    local savedSosDoc = SOS.doc
+    local savedSosDirty = SOS.dirty
+    local savedSosByRemote = nil
+    if type(SOS.doc) == "table" and type(SOS.doc.byRemote) == "table" then
+        savedSosByRemote = {}
+        for k, v in pairs(SOS.doc.byRemote) do savedSosByRemote[k] = v end
+    end
     local tests = {
         { "1. Serializer v2s cyclic + Roblox datatypes", function()
             local t = { a = 1, b = "hi\n" }; t.selfRef = t
@@ -10189,6 +10295,7 @@ function AP.runSelfTests()
     end }
     local pass, fail, results = 0, 0, {}
     local totalN = #tests
+    local lastYield = os.clock()
     for idx, tc in ipairs(tests) do
         if AP.closed then break end
         local ok, res, note = pcall(tc[2])
@@ -10200,11 +10307,24 @@ function AP.runSelfTests()
             results[#results + 1] = { name = tc[1], status = "FAIL", detail = tostring(ok and note or res) }
             logMsg("ERROR", "[FAIL] " .. tc[1] .. " -> " .. tostring(ok and note or res))
         end
-        if idx % 4 == 0 then
-            AP.setRunState("RUNNING", "SELFTEST", ("Self-Test %d/%d (%d PASS, %d FAIL)..."):format(idx, totalN, pass, fail))
+        if idx % 4 == 0 or (os.clock() - lastYield) >= 0.015 then
+            if idx % 4 == 0 then
+                AP.setRunState("RUNNING", "SELFTEST", ("Self-Test %d/%d (%d PASS, %d FAIL)..."):format(idx, totalN, pass, fail))
+            end
             task.wait()
+            lastYield = os.clock()
         end
     end
+    -- Restore FUZZ.preconditions & SOS.doc so mock remotes (RS.Buy, RS.Spend, etc.) never leak into real exports
+    table.clear(FUZZ.preconditions)
+    for k, v in pairs(savedPreconds) do FUZZ.preconditions[k] = v end
+    if savedSosByRemote ~= nil and type(SOS.doc) == "table" and type(SOS.doc.byRemote) == "table" then
+        table.clear(SOS.doc.byRemote)
+        for k, v in pairs(savedSosByRemote) do SOS.doc.byRemote[k] = v end
+    else
+        SOS.doc = savedSosDoc
+    end
+    SOS.dirty = savedSosDirty
     logMsg(fail == 0 and "INFO" or "WARN", ("Self-Test xong: %d PASS / %d FAIL (tong %d)."):format(pass, fail, totalN))
     AP.lastSelfTestReport = {
         status = (fail == 0) and "EXECUTED_PASS" or "EXECUTED_WITH_FAILURES",
@@ -10305,7 +10425,7 @@ label(dragHandle, "RUM AUTO PRO", UDim2.fromOffset(26, 0), UDim2.fromOffset(112,
 local verPill = mk("TextLabel", dragHandle, {
     Position = UDim2.fromOffset(138, 10), Size = UDim2.fromOffset(92, 18),
     BackgroundColor3 = PAL.bgSurface, Font = Enum.Font.GothamBold, TextSize = 9,
-    TextColor3 = PAL.greenSoft, Text = "V4.0 OBSIDIAN", BorderSizePixel = 0,
+    TextColor3 = PAL.greenSoft, Text = "V4.0.2 OBSIDIAN", BorderSizePixel = 0,
 })
 rounded(verPill, 5); border(verPill)
 
@@ -10454,18 +10574,28 @@ local function mkGridBtn(parent, order, titleTxt, subTxt)
     return b, t, s
 end
 
--- TAB 2: PHU (4 Secondary Tools in clean 2x2 grid)
-mk("UIGridLayout", tabPages.tools, { CellSize = UDim2.new(0.5, -4, 0.5, -4), CellPadding = UDim2.fromOffset(8, 8), SortOrder = Enum.SortOrder.LayoutOrder })
-local sweepBtn = mkGridBtn(tabPages.tools, 1, "MAP SWEEP", "Stream & quet map nhieu khu")
-local probeBtn = mkGridBtn(tabPages.tools, 2, "UI PROBE", "Tu dong bam thu UI an toan")
-local fireBtn  = mkGridBtn(tabPages.tools, 3, "FIRE NEAR", "Kich hoat Prompt/Click gan")
-local testBtn  = mkGridBtn(tabPages.tools, 4, "TEST " .. tostring(AP.SELF_TEST_TOTAL), "Chay bo kiem thu tu dong")
+-- TAB 2: PHU (3 Field Scan Tools in clean 3-row stack)
+mk("UIListLayout", tabPages.tools, { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder })
+local function mkToolRowBtn(parent, order, titleTxt, subTxt)
+    local b, t, s = mkGridBtn(parent, order, titleTxt, subTxt)
+    b.Size = UDim2.new(1, 0, 0.333, -6)
+    return b, t, s
+end
+local sweepBtn = mkToolRowBtn(tabPages.tools, 1, "MAP SWEEP", "Stream & quet map nhieu khu vuc (StreamingEnabled)")
+local probeBtn = mkToolRowBtn(tabPages.tools, 2, "UI PROBE", "Tu dong bam thu cac nut thuong phu an toan")
+local fireBtn  = mkToolRowBtn(tabPages.tools, 3, "FIRE NEAR", "Kich hoat nhanh Prompt/Click/Touch trong 45 studs")
 
--- TAB 3: LOG (Live Console + CALLER: GAME/ALL + LOG: ALL/MERGE + CLEAR)
+-- TAB 3: LOG (Live Console + TEST 85 + CALLER: GAME/ALL + LOG: ALL/MERGE + CLEAR)
 local logTop = mk("Frame", tabPages.logs, { Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1 })
-label(logTop, "CONSOLE", UDim2.fromOffset(2, 2), UDim2.new(1, -236, 1, 0), 10, PAL.muted, true)
+label(logTop, "CONSOLE", UDim2.fromOffset(2, 2), UDim2.new(1, -290, 1, 0), 10, PAL.muted, true)
+local testBtn = mk("TextButton", logTop, {
+    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -224, 0, 0), Size = UDim2.fromOffset(58, 20),
+    BackgroundColor3 = PAL.bgSurface, TextColor3 = PAL.greenSoft, Font = Enum.Font.GothamBold,
+    TextSize = 9, Text = "TEST " .. tostring(AP.SELF_TEST_TOTAL), BorderSizePixel = 0, AutoButtonColor = false,
+})
+rounded(testBtn, 5); border(testBtn, PAL.stroke)
 local callerBtn = mk("TextButton", logTop, {
-    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -152, 0, 0), Size = UDim2.fromOffset(84, 20),
+    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -136, 0, 0), Size = UDim2.fromOffset(82, 20),
     BackgroundColor3 = PAL.bgSurface, TextColor3 = PAL.textSub, Font = Enum.Font.GothamBold,
     TextSize = 9, Text = "CALLER: GAME", BorderSizePixel = 0, AutoButtonColor = false,
 })
@@ -10477,13 +10607,13 @@ addConn(callerBtn.Activated, function()
     callerStroke.Color = on and PAL.amberStroke or PAL.stroke
 end)
 local modeBtn = mk("TextButton", logTop, {
-    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -58, 0, 0), Size = UDim2.fromOffset(88, 20),
+    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -54, 0, 0), Size = UDim2.fromOffset(76, 20),
     BackgroundColor3 = PAL.bgSurface, TextColor3 = PAL.blueSoft, Font = Enum.Font.GothamBold,
     TextSize = 9, Text = "LOG: ALL", BorderSizePixel = 0, AutoButtonColor = false,
 })
 rounded(modeBtn, 5); local modeStroke = border(modeBtn, PAL.stroke)
 local clearLogBtn = mk("TextButton", logTop, {
-    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0), Size = UDim2.fromOffset(52, 20),
+    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0), Size = UDim2.fromOffset(48, 20),
     BackgroundColor3 = PAL.bgSurface, TextColor3 = PAL.textSub, Font = Enum.Font.GothamBold, TextSize = 9, Text = "CLEAR", BorderSizePixel = 0,
 })
 rounded(clearLogBtn, 5); border(clearLogBtn)
@@ -10506,7 +10636,7 @@ pillRound(pill); border(pill)
 local pillScale = mk("UIScale", pill, { Scale = 1 })
 local dot = mk("Frame", pill, { Position = UDim2.fromOffset(9, 11), Size = UDim2.fromOffset(6, 6), BackgroundColor3 = PAL.greenSoft, BorderSizePixel = 0 })
 pillRound(dot)
-local miniLabel = label(pill, "V4.0 | 0%", UDim2.fromOffset(20, 0), UDim2.new(1, -24, 1, -2), 10, PAL.text, true)
+local miniLabel = label(pill, "V4.0.2 | 0%", UDim2.fromOffset(20, 0), UDim2.new(1, -24, 1, -2), 10, PAL.text, true)
 miniLabel.TextTruncate = Enum.TextTruncate.AtEnd
 local miniTrack = mk("Frame", pill, { Position = UDim2.new(0, 0, 1, -2), Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = PAL.bgSurfaceHov, BorderSizePixel = 0 })
 local miniFill = mk("Frame", miniTrack, { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = PAL.accentGreen, BorderSizePixel = 0 })
@@ -10624,7 +10754,7 @@ function Hub:SetProgress(pct, title, desc, badge, waiting)
     else
         progFill.BackgroundColor3 = PAL.accentGreen; miniFill.BackgroundColor3 = PAL.accentGreen
         badgeLbl.BackgroundColor3 = PAL.bgSurfaceHov; badgeLbl.TextColor3 = PAL.greenSoft; dot.BackgroundColor3 = PAL.greenSoft
-        miniLabel.Text = string.format("V4.0 | %d%%", pct)
+        miniLabel.Text = string.format("V4.0.2 | %d%%", pct)
     end
     local phase = AP.runState.phase
     if AP.runState.state == "RUNNING" and phase ~= "PLAYTEST" then
@@ -10947,7 +11077,7 @@ AP.runUiTask("hud_stats", function(valid)
     while valid() do
         local counts = WORLD.lastReport and WORLD.lastReport.counts or {}
         local w = (tonumber(counts.npcs) or 0) + (tonumber(counts.prompts) or 0) + (tonumber(counts.touchPads) or 0)
-        Hub:SetStats(SPY.stats.outCalls, SPY.stats.inEvents, #AP.getVerifiedStateChanges(), SRC.stats.decompiled + SRC.stats.fallbackConstants, DATA_MOD.stats.extracted, w, (GC_SCAN.lastReport and GC_SCAN.lastReport.gcLiveDataTablesCount) or 0)
+        Hub:SetStats(SPY.stats.outCalls, SPY.stats.inEvents, #AP.getVerifiedStateChanges(), SRC.stats.decompiled + SRC.stats.fallbackConstants, (DATA_MOD.stats.extracted or 0) + (DATA_MOD.stats.staticFallbackExtracted or 0), w, (GC_SCAN.lastReport and GC_SCAN.lastReport.gcLiveDataTablesCount) or 0)
         task.wait(1.5)
     end
 end)
@@ -11240,9 +11370,9 @@ else
         local pN = (okZ and zc == 1 and 1 or 0) + (okH and 1 or 0) + (okS and 1 or 0)
         AP.lastSelfTestReport = { status = (pN == 3) and "SMOKE_PASS_3_OF_3" or "SMOKE_FAIL", executedAtUtc = U.utc(), total = AP.SELF_TEST_TOTAL, executed = 3, pass = pN, fail = 3 - pN, scope = "BOOT_SMOKE_ONLY", results = {} }
     end)
-    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V4.0 Obsidian.")
+    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V4.0.2 Obsidian.")
 end
-logMsg("INFO", ("RUM AutoPro x SCANxGPT V4.0 Obsidian ready! UI=%s | Exec=%s | Dir=%s"):format(
+logMsg("INFO", ("RUM AutoPro x SCANxGPT V4.0.2 Obsidian ready! UI=%s | Exec=%s | Dir=%s"):format(
     tostring(AP.UI_CONTAINER_KIND), tostring(AP.executorCaps and AP.executorCaps.executor or "?"), tostring(FS.ensureDir())))
 
 -- V3.9.8 Pre-Teleport auto-flush & Old Spill cleanup (keep latest 2)
