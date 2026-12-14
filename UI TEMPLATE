@@ -1,0 +1,105 @@
+local RUM_ENV = (type(getgenv) == "function" and getgenv()) or _G
+local Safe, ActiveRUM = nil, nil
+local LoopFlags, LoopTokens = {}, {}
+
+local function RUM_findUI()
+    local list = { UI, RUM_ENV.RUMScript_UI, RUM_ENV.UI, RUM_ENV.RUM_UI, _G.UI }
+    for _, u in ipairs(list) do
+        if type(u) == "table" and type(u.AddToggle) == "function" then return u end
+    end
+end
+
+local function RUM_waitUI(timeout)
+    local deadline = os.clock() + (timeout or 10)
+    local u = RUM_findUI()
+    while not u and os.clock() < deadline do
+        task.wait(0.25)
+        u = RUM_findUI()
+    end
+    return u
+end
+
+-- Day moi loi trong task.spawn / pcall len thang cua so Debug cua UI chinh
+local function RUM_reportError(source, err)
+    local msg = tostring(err)
+    if ActiveRUM and type(ActiveRUM.reportError) == "function" then
+        pcall(ActiveRUM.reportError, source, msg)
+    end
+    local d = RUM_ENV.RUM_DEBUG
+    if type(d) == "table" and d.active and type(d.Log) == "function" then
+        pcall(d.Log, "ERROR", source, msg, "-")
+    end
+end
+
+-- Helper chay vong lap an toan: tu dung khi tat toggle + bat 100% loi gui ve Debug
+local function RUM_startLoop(key, label, fn, delaySec)
+    LoopFlags[key] = true
+    local token = (LoopTokens[key] or 0) + 1
+    LoopTokens[key] = token
+    task.spawn(function()
+        while LoopFlags[key] and LoopTokens[key] == token and (not Safe or Safe.IsAlive()) do
+            local ok, err = xpcall(fn, function(e)
+                return tostring(e) .. "\n" .. debug.traceback("", 2)
+            end)
+            if not ok then
+                RUM_reportError(label, err)
+                task.wait(1)
+            end
+            if Safe then
+                Safe.CheckRest()
+                Safe.HumanWait(delaySec or 1.0)
+            else
+                task.wait(delaySec or 1.0)
+            end
+        end
+    end)
+end
+
+local function RUM_stopLoop(key)
+    LoopFlags[key] = false
+    LoopTokens[key] = (LoopTokens[key] or 0) + 1
+end
+
+local function RUM_registerControls(RUM)
+    ActiveRUM = RUM
+    Safe = RUM.Safe or RUM_ENV.RUMScript_Safe
+
+    RUM.AddToggle({
+        Name = "<Feature Name>",
+        Tab = "Farm",
+        Default = false,
+        Callback = function(on)
+            if on then
+                RUM_startLoop("feature1", "Feature 1", function()
+                    -- Logic auto o day (loi se tu ban len Debug > Errors)
+                end, 1.0)
+            else
+                RUM_stopLoop("feature1")
+            end
+        end,
+    })
+end
+
+task.spawn(function()
+    local RUM = RUM_waitUI(10)
+    if not RUM then
+        warn("[RUM] UI not found. Enable 'Auto load UI' in Key Hub.")
+        return
+    end
+    local ok, err = pcall(RUM_registerControls, RUM)
+    if not ok then
+        warn("[RUM] Register failed: " .. tostring(err))
+        if type(RUM.reportError) == "function" then pcall(RUM.reportError, "UI register", err) end
+        return
+    end
+    local current = RUM
+    while true do
+        task.wait(2)
+        local u = RUM_findUI()
+        if u and u ~= current then
+            current = u
+            local ok2, err2 = pcall(RUM_registerControls, u)
+            if not ok2 then warn("[RUM] Re-register failed: " .. tostring(err2)) end
+        end
+    end
+end)
