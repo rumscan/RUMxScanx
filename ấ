@@ -1,0 +1,1013 @@
+-- =====================================================================
+-- RUM AUTO FULL - PLACE 134649509355224 (4-TAB | CLEAN SCOPE LOOP | NOEL WAVE)
+-- Compatible with RUMScript_V9_MainUI_Final-v2.lua (Safe.FireFast + Debug V2)
+-- =====================================================================
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local LocalPlayer = Players.LocalPlayer
+local RUM_ENV = (type(getgenv) == "function" and getgenv()) or _G
+local Safe = nil
+local ActiveRUM = nil
+
+-- =====================================================================
+-- 1. CONFIG & STATE
+-- =====================================================================
+local SHOOT_STAND_POS = Vector3.new(0, 5, 25)
+
+local CFG = {
+    delaySec = 0.25,           -- Nhip ban an toan
+    herdZone = 1,              -- 1..5
+    luckySnipe = true,         -- Verified in latest log: HerdShoot(id, true)
+    maxEggSlots = 8,
+    gunTier = 4,
+    trailId = 1,
+    walkSpeed = 16,
+    selectedTp = "Shooting Line",
+    infJump = false,
+    noclip = false,
+    -- Kaitun cycle timers (seconds)
+    kaitunFarmSec = 30,
+    kaitunTrainSec = 30,
+    kaitunUpgrades = true,
+    kaitunRewards = true,
+    loopFlags = {},
+    loopTokens = {},
+    loopRunning = {},
+}
+
+local TP_POINTS = {
+    ["Shooting Line"]  = SHOOT_STAND_POS,
+    ["My Farm Plot"]   = "DYNAMIC_FARM",
+    ["My AFK Station"] = "DYNAMIC_AFK",
+    ["Free Chest"]     = Vector3.new(-99.2, 3.8, 14.2),
+    ["Free 2x Train"]  = Vector3.new(117.9, 16.8, -4.0),
+    ["Frost Machine"]  = Vector3.new(54.5, 5.0, 3.7),
+}
+
+local TIER_RANK = {
+    Common = 1, Uncommon = 2, Rare = 3, Epic = 4, Legendary = 5,
+    Mythic = 6, Humanoid = 7, Secret = 8, Ancient = 9, Divine = 10,
+    Ethereal = 11, Cosmic = 12, Eternal = 13, Infinite = 14,
+    Mystery = 15, Scaled = 16, Event = 17,
+}
+
+local refusedIds = {}
+
+-- =====================================================================
+-- 2. DEBUG BRIDGE & SAFE HELPERS
+-- =====================================================================
+local function getDebugV2()
+    local d = RUM_ENV.RUM_DEBUG
+    if type(d) == "table" and d.active then return d end
+    return nil
+end
+
+local function dbgLog(level, feature, detail, remote)
+    local d = getDebugV2()
+    if d and type(d.Log) == "function" then
+        pcall(d.Log, level, feature, detail, remote or "Remotes")
+    end
+end
+
+local function reportErr(source, err)
+    local msg = tostring(err or "Unknown error")
+    if ActiveRUM and type(ActiveRUM.reportError) == "function" then
+        pcall(ActiveRUM.reportError, source, msg)
+    end
+    dbgLog("ERROR", source, msg, "Remotes")
+end
+
+local function RUM_findUI()
+    local list = { UI, RUM_ENV.RUMScript_UI, RUM_ENV.UI, RUM_ENV.RUM_UI, _G.UI }
+    for _, u in ipairs(list) do
+        if type(u) == "table" and type(u.AddToggle) == "function" then
+            return u
+        end
+    end
+end
+
+local function RUM_waitUI(timeout)
+    local deadline = os.clock() + (timeout or 10)
+    local u = RUM_findUI()
+    while not u and os.clock() < deadline do
+        task.wait(0.25)
+        u = RUM_findUI()
+    end
+    return u
+end
+
+local function findRemote(name, folderName)
+    local parent = ReplicatedStorage
+    if folderName then
+        parent = ReplicatedStorage:FindFirstChild(folderName) or ReplicatedStorage
+    else
+        parent = ReplicatedStorage:FindFirstChild("Remotes") or ReplicatedStorage
+    end
+    if Safe and type(Safe.FindRemote) == "function" then
+        local rem = Safe.FindRemote(parent, name)
+        if rem then return rem end
+    end
+    local rem = parent:FindFirstChild(name, true)
+    if rem and (rem:IsA("RemoteEvent") or rem:IsA("RemoteFunction") or rem:IsA("UnreliableRemoteEvent")) then
+        return rem
+    end
+    return nil
+end
+
+local function canRunNow()
+    if Safe and type(Safe.IsAlive) == "function" and not Safe.IsAlive() then
+        return false, "UI unloaded"
+    end
+    if Safe and Safe.enabled and type(Safe.IsSafeState) == "function" and not Safe.IsSafeState() then
+        return false, "Character not in safe state"
+    end
+    return true
+end
+
+local lastRemCall = {}
+local function fireRem(name, folderName, ...)
+    local okState, reason = canRunNow()
+    if not okState then return false, reason end
+    local rem = findRemote(name, folderName)
+    if not rem then
+        return false, "Remote not found: " .. tostring(name)
+    end
+
+    local now = os.clock()
+    if lastRemCall[name] and (now - lastRemCall[name]) < 0.067 then
+        task.wait(0.067 - (now - lastRemCall[name]))
+    end
+    lastRemCall[name] = os.clock()
+
+    if rem:IsA("RemoteFunction") then
+        local args = table.pack(...)
+        local ok, res = xpcall(function()
+            return rem:InvokeServer(table.unpack(args, 1, args.n))
+        end, function(e)
+            return tostring(e) .. "\n" .. debug.traceback("", 2)
+        end)
+        if not ok then
+            reportErr("Invoke:" .. name, res)
+            return false, res
+        end
+        return true, res
+    end
+
+    if Safe and type(Safe.FireFast) == "function" then
+        local ok, err = Safe.FireFast(rem, 0.067, ...)
+        if not ok and err ~= "rate_limited" then
+            reportErr("Fire:" .. name, err)
+        end
+        return ok, err
+    end
+
+    local args = table.pack(...)
+    local ok, err = xpcall(function()
+        rem:FireServer(table.unpack(args, 1, args.n))
+    end, function(e)
+        return tostring(e) .. "\n" .. debug.traceback("", 2)
+    end)
+    if not ok then
+        reportErr("Fire:" .. name, err)
+        return false, err
+    end
+    return true
+end
+
+local function waitSafe(baseSec)
+    local d = math.max(0.067, tonumber(baseSec) or CFG.delaySec or 0.25)
+    if Safe and type(Safe.CheckRest) == "function" then
+        pcall(Safe.CheckRest)
+    end
+    if Safe and Safe.enabled and type(Safe.HumanWait) == "function" then
+        pcall(Safe.HumanWait, d)
+    else
+        task.wait(d)
+    end
+end
+
+local function startLoop(key, label, fn, baseSec)
+    CFG.loopFlags[key] = true
+    local token = (CFG.loopTokens[key] or 0) + 1
+    CFG.loopTokens[key] = token
+
+    local d = getDebugV2()
+    if d and type(d.RegisterWorker) == "function" then
+        pcall(d.RegisterWorker, label, function()
+            return CFG.loopFlags[key] == true
+        end, function()
+            return CFG.loopRunning[key] == true
+        end)
+    end
+
+    task.spawn(function()
+        CFG.loopRunning[key] = true
+        dbgLog("INFO", label, "Loop started")
+        while CFG.loopFlags[key] and CFG.loopTokens[key] == token and (not Safe or Safe.IsAlive()) do
+            if canRunNow() then
+                local ok, err = xpcall(fn, function(e)
+                    return tostring(e) .. "\n" .. debug.traceback("", 2)
+                end)
+                if not ok then
+                    reportErr(label, err)
+                    task.wait(1.0)
+                end
+            end
+            waitSafe(baseSec)
+        end
+        if CFG.loopTokens[key] == token then
+            CFG.loopRunning[key] = false
+            dbgLog("INFO", label, "Loop stopped")
+        end
+    end)
+end
+
+local function stopLoop(key)
+    CFG.loopFlags[key] = false
+    CFG.loopTokens[key] = (CFG.loopTokens[key] or 0) + 1
+    CFG.loopRunning[key] = false
+end
+
+-- Event listeners (registered once)
+if not RUM_ENV._RUM_134649509355224_LISTENERS_V2 then
+    RUM_ENV._RUM_134649509355224_LISTENERS_V2 = true
+
+    task.spawn(function()
+        local refusedRem = findRemote("HerdRefused")
+        if refusedRem and refusedRem:IsA("RemoteEvent") then
+            refusedRem.OnClientEvent:Connect(function(id, reason)
+                if type(id) == "number" then
+                    refusedIds[id] = os.clock() + 10
+                end
+                dbgLog("WARN", "HerdRefused", tostring(id) .. " | " .. tostring(reason), "HerdRefused")
+            end)
+        end
+    end)
+
+    task.spawn(function()
+        local arriveRem = findRemote("GunGameArrive")
+        if arriveRem and arriveRem:IsA("RemoteEvent") then
+            arriveRem.OnClientEvent:Connect(function(runId)
+                if CFG.loopFlags.xmasWave and runId ~= nil then
+                    fireRem("GunGameArrive", nil, runId)
+                    dbgLog("INFO", "Noel Wave", "Confirmed GunGameArrive runId=" .. tostring(runId), "GunGameArrive")
+                end
+            end)
+        end
+    end)
+end
+
+-- =====================================================================
+-- 3. POSITIONING & TELEPORT HELPERS (KHONG DUNG CAMERA)
+-- =====================================================================
+local function moveNear(targetCF, maxDist)
+    if typeof(targetCF) ~= "CFrame" then return false end
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return false end
+    if (hrp.Position - targetCF.Position).Magnitude <= (maxDist or 10) then
+        return true
+    end
+    if Safe and type(Safe.Teleport) == "function" then
+        local ok = Safe.Teleport(targetCF)
+        if ok then task.wait(0.3) end
+        return ok
+    end
+    hrp.CFrame = targetCF
+    task.wait(0.3)
+    return true
+end
+
+local function getMyAfkStationCF()
+    local st = workspace:FindFirstChild("AfkStations")
+    local mine = st and st:FindFirstChild(tostring(LocalPlayer.UserId))
+    if not mine then return nil end
+    local sign = mine:FindFirstChild("Sign")
+    local scr = sign and sign:FindFirstChild("Screen")
+    if scr and scr:IsA("BasePart") then
+        return scr.CFrame * CFrame.new(0, 3, 4)
+    end
+    local ok, pv = pcall(function() return mine:GetPivot() end)
+    return (ok and typeof(pv) == "CFrame") and (pv + Vector3.new(0, 3, 0)) or nil
+end
+
+local function getMyFarmPlotCF()
+    local farms = workspace:FindFirstChild("Farms")
+    if not farms then return nil end
+    for _, m in ipairs(farms:GetChildren()) do
+        if m:IsA("Model") and m:GetAttribute("Owner") == LocalPlayer.UserId then
+            local area = m:GetAttribute("Area")
+            if typeof(area) == "CFrame" then
+                return area + Vector3.new(0, 4, 0)
+            end
+            local upg = m:FindFirstChild("Upgrade")
+            local scr = upg and upg:FindFirstChild("Screen")
+            if scr and scr:IsA("BasePart") then
+                return scr.CFrame * CFrame.new(0, 3, 4)
+            end
+        end
+    end
+    return nil
+end
+
+local function getMyFarmUpgradeCF()
+    local farms = workspace:FindFirstChild("Farms")
+    if not farms then return nil end
+    for _, m in ipairs(farms:GetChildren()) do
+        if m:IsA("Model") and m:GetAttribute("Owner") == LocalPlayer.UserId then
+            local upg = m:FindFirstChild("Upgrade")
+            local scr = upg and upg:FindFirstChild("Screen")
+            if scr and scr:IsA("BasePart") then
+                return scr.CFrame * CFrame.new(0, 3, 4)
+            end
+        end
+    end
+    return nil
+end
+
+local function ensureGunEquipped()
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not char or not hum then return false end
+    if char:FindFirstChildOfClass("Tool") then return true end
+    local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+    if bp then
+        for _, tool in ipairs(bp:GetChildren()) do
+            if tool:IsA("Tool") then
+                pcall(function() hum:EquipTool(tool) end)
+                task.wait(0.15)
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function teleportTo(name)
+    local targetCF = nil
+    if name == "Shooting Line" then
+        targetCF = CFrame.new(SHOOT_STAND_POS)
+    elseif name == "My Farm Plot" then
+        targetCF = getMyFarmPlotCF()
+    elseif name == "My AFK Station" then
+        targetCF = getMyAfkStationCF()
+    else
+        local pos = TP_POINTS[name]
+        if typeof(pos) == "Vector3" then
+            targetCF = CFrame.new(pos)
+        end
+    end
+    if not targetCF then
+        reportErr("Teleport", "Destination not found: " .. tostring(name))
+        return
+    end
+    moveNear(targetCF, 2)
+end
+
+-- =====================================================================
+-- 4. GAMEPLAY ACTIONS
+-- =====================================================================
+local function getMaxShootZ()
+    local zoom = tonumber(LocalPlayer:GetAttribute("ScopeZoom")) or 1
+    -- Cong thuc goc tu ScopeReach + GunVisuals (MoveStudsPerZoom = 20, ViewDistance = 100)
+    local edgeZ = 25 + math.max(zoom - 1, 0) * 20 + 100
+    return edgeZ - 5
+end
+
+local function canShootPet(hid, pos)
+    if typeof(pos) ~= "Vector3" then return false end
+    if refusedIds[hid] and os.clock() < refusedIds[hid] then
+        return false
+    end
+    return pos.Z > 25 and pos.Z < getMaxShootZ()
+end
+
+local function getAnimalScore(model, pos)
+    local tier = model:GetAttribute("Tier") or model:GetAttribute("Rarity")
+    local rank = (type(tier) == "string" and TIER_RANK[tier]) or 0
+    local stage = tonumber(model:GetAttribute("Stage")) or 0
+    local distZ = (typeof(pos) == "Vector3") and math.abs(pos.Z) or 0
+    return (rank * 100000) + (stage * 1000) + distZ
+end
+
+local function doShootHerdStep()
+    if LocalPlayer:GetAttribute("AfkTraining") == true then
+        fireRem("AfkLeave")
+        task.wait(0.25)
+    end
+
+    -- BUOC 1: Neu chua o Zone ban (hoac game vua tele ve Farm sau khi no trung) -> tele lai cho ban
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    if LocalPlayer:GetAttribute("OnScopeLine") ~= true or (hrp.Position - SHOOT_STAND_POS).Magnitude > 10 then
+        moveNear(CFrame.new(SHOOT_STAND_POS), 3)
+        ensureGunEquipped()
+        -- Cho game tu nhan OnScopeLine = true (toi da 1.5s)
+        local deadline = os.clock() + 1.5
+        while LocalPlayer:GetAttribute("OnScopeLine") ~= true and os.clock() < deadline do
+            task.wait(0.1)
+        end
+        if LocalPlayer:GetAttribute("OnScopeLine") ~= true then
+            return
+        end
+    else
+        ensureGunEquipped()
+    end
+
+    -- BUOC 2: Quet HerdView -> chi lay pet TRONG TAM BAN THAT (Z < edgeZ - 5) co do hiem cao nhat
+    local hv = workspace:FindFirstChild("HerdView")
+    local best = nil
+    if hv then
+        for _, m in ipairs(hv:GetChildren()) do
+            if m:IsA("Model") then
+                local hid = m:GetAttribute("HerdId")
+                if type(hid) == "number" then
+                    local okPv, pv = pcall(function() return m:GetPivot() end)
+                    if okPv and typeof(pv) == "CFrame" and canShootPet(hid, pv.Position) then
+                        local score = getAnimalScore(m, pv.Position)
+                        if not best or score > best.score then
+                            best = { id = hid, pos = pv.Position, score = score, name = m.Name }
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if not best then
+        local maxStage = math.max(1, tonumber(LocalPlayer:GetAttribute("ReachStage")) or CFG.herdZone or 1)
+        local watchZones = {}
+        for i = 1, maxStage do watchZones[i] = i end
+        fireRem("HerdWatch", nil, watchZones)
+        fireRem("HerdList", nil, math.min(CFG.herdZone, maxStage))
+        return
+    end
+
+    -- BUOC 3: Ban sach (KHONG ghi de camera / khong xoay nhan vat / khong spam ScopeUse)
+    local beforeCaught = tonumber(LocalPlayer:GetAttribute("Caught")) or 0
+    fireRem("ShotFx", nil, best.pos)
+    fireRem("HerdShoot", nil, best.id, CFG.luckySnipe == true)
+    dbgLog("INFO", "Auto Shoot", ("Shot -> %s | Id=%d | Z=%.0f/%.0f"):format(
+        best.name, best.id, best.pos.Z, getMaxShootZ()
+    ))
+
+    -- BUOC 4: Cho phan hoi (neu trung no -> game tele ve Farm, doi 1.2s roi vong sau tu tele lai cho ban)
+    local waitEnd = os.clock() + 1.0
+    while os.clock() < waitEnd and (CFG.loopFlags.herd or CFG.loopFlags.kaitun) do
+        local nowCaught = tonumber(LocalPlayer:GetAttribute("Caught")) or 0
+        if nowCaught > beforeCaught or LocalPlayer:GetAttribute("OnScopeLine") ~= true then
+            dbgLog("INFO", "Auto Shoot", "Caught increased / Teleported to Farm -> returning to Shooting Line")
+            task.wait(1.2)
+            break
+        end
+        task.wait(0.1)
+    end
+end
+
+local function doNoelWaveStep()
+    local mobsRoot = workspace:FindFirstChild("GunGameMobs")
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp or not mobsRoot then return end
+
+    local fromPos = hrp.Position + Vector3.new(0, 2, 0)
+    local hitCount = 0
+
+    for _, obj in ipairs(mobsRoot:GetDescendants()) do
+        if not CFG.loopFlags.xmasWave then break end
+        if obj:IsA("Model") then
+            local mobId = obj:GetAttribute("GunGameMob")
+            if mobId ~= nil then
+                local okPv, pv = pcall(function() return obj:GetPivot() end)
+                if okPv and typeof(pv) == "CFrame" then
+                    local hitPos = pv.Position + Vector3.new(0, 2, 0)
+                    local diff = hitPos - fromPos
+                    local dir = diff.Magnitude > 0.001 and diff.Unit or Vector3.new(0, 0, -1)
+                    fireRem("GunGameHit", nil, dir, { mobId }, hitPos, fromPos)
+                    hitCount = hitCount + 1
+                    task.wait(0.08)
+                end
+            end
+        end
+    end
+
+    if hitCount > 0 then
+        dbgLog("INFO", "Noel Wave", ("Shot %d GunGame mobs"):format(hitCount), "GunGameHit")
+    end
+end
+
+local function doAfkBoostStep()
+    if LocalPlayer:GetAttribute("AfkTraining") ~= true then
+        local cf = getMyAfkStationCF()
+        if cf then moveNear(cf, 10) end
+    end
+    fireRem("AfkBoost")
+end
+
+local function doAfkUpgradeStep()
+    if LocalPlayer:GetAttribute("AfkTraining") ~= true then
+        local cf = getMyAfkStationCF()
+        if cf then moveNear(cf, 12) end
+    end
+    fireRem("AfkUpgrade")
+end
+
+local function doFarmUpgradeStep()
+    local cf = getMyFarmUpgradeCF()
+    if cf then moveNear(cf, 12) end
+    fireRem("FarmUpgrade")
+end
+
+local function doEggActionStep()
+    for slot = 1, CFG.maxEggSlots do
+        if not CFG.loopFlags.egg and not CFG.loopFlags.kaitun then break end
+        fireRem("EggAction", nil, "HoldPet", slot)
+        task.wait(0.08)
+    end
+end
+
+local function doChristmasPassStep()
+    for i = 1, 4 do
+        if not CFG.loopFlags.xmas and not CFG.loopFlags.kaitun then break end
+        fireRem("ChristmasPass", nil, "Daily", i)
+        task.wait(0.08)
+    end
+    for i = 1, 10 do
+        if not CFG.loopFlags.xmas and not CFG.loopFlags.kaitun then break end
+        fireRem("ChristmasPass", nil, "Quest", i)
+        fireRem("ChristmasPass", nil, "Claim", i)
+        task.wait(0.08)
+    end
+end
+
+local function doEventsAndRewardsStep()
+    fireRem("FreeChestClaim")
+    fireRem("OfflineEarnings")
+    fireRem("EventClaim")
+    fireRem("Claim", "FrostWeatherRemotes")
+end
+
+local function doKaitunCycle()
+    -- PHASE 1: TRAIN (AFK Station Boost + Upgrade)
+    if CFG.kaitunTrainSec > 0 then
+        dbgLog("INFO", "Kaitun", "Phase 1: Train for " .. tostring(CFG.kaitunTrainSec) .. "s")
+        local afkCF = getMyAfkStationCF()
+        if afkCF then moveNear(afkCF, 10) end
+        local trainEnd = os.clock() + CFG.kaitunTrainSec
+        while CFG.loopFlags.kaitun and os.clock() < trainEnd and (not Safe or Safe.IsAlive()) do
+            fireRem("AfkBoost")
+            if CFG.kaitunUpgrades then
+                fireRem("AfkUpgrade")
+            end
+            waitSafe(0.45)
+        end
+    end
+
+    if not CFG.loopFlags.kaitun then return end
+
+    -- PHASE 2: FARM (Leave AFK -> Stand Line -> Shoot Best In-Range Pet)
+    if CFG.kaitunFarmSec > 0 then
+        dbgLog("INFO", "Kaitun", "Phase 2: Farm for " .. tostring(CFG.kaitunFarmSec) .. "s")
+        if LocalPlayer:GetAttribute("AfkTraining") == true then
+            fireRem("AfkLeave")
+            task.wait(0.25)
+        end
+        local farmEnd = os.clock() + CFG.kaitunFarmSec
+        while CFG.loopFlags.kaitun and os.clock() < farmEnd and (not Safe or Safe.IsAlive()) do
+            doShootHerdStep()
+            waitSafe(math.max(0.2, CFG.delaySec))
+        end
+    end
+
+    if not CFG.loopFlags.kaitun then return end
+
+    -- PHASE 3: MAINTENANCE (Upgrades, Eggs, Rewards)
+    if CFG.kaitunUpgrades then
+        doFarmUpgradeStep()
+        doEggActionStep()
+    end
+    if CFG.kaitunRewards then
+        doEventsAndRewardsStep()
+        doChristmasPassStep()
+    end
+end
+
+-- Local player utilities (registered once)
+if not RUM_ENV._RUM_134649509355224_CONN then
+    RUM_ENV._RUM_134649509355224_CONN = true
+
+    UserInputService.JumpRequest:Connect(function()
+        if CFG.infJump then
+            local char = LocalPlayer.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+        end
+    end)
+
+    RunService.Stepped:Connect(function()
+        local char = LocalPlayer.Character
+        if not char then return end
+        if CFG.noclip then
+            for _, part in ipairs(char:GetDescendants()) do
+                if part:IsA("BasePart") and part.CanCollide then
+                    part.CanCollide = false
+                end
+            end
+        end
+        if CFG.walkSpeed and CFG.walkSpeed ~= 16 then
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            if hum and hum.WalkSpeed ~= CFG.walkSpeed then
+                hum.WalkSpeed = CFG.walkSpeed
+            end
+        end
+    end)
+end
+
+-- =====================================================================
+-- 5. REGISTER 4 TABS ON RUM UI TEMPLATE (100% ENGLISH)
+-- =====================================================================
+local function RUM_registerControls(RUM)
+    ActiveRUM = RUM
+    Safe = RUM.Safe or RUM_ENV.RUMScript_Safe
+
+    local d = getDebugV2()
+    if d and type(d.AddProvider) == "function" then
+        pcall(d.AddProvider, "SniperFarm", function()
+            return {
+                afkTraining = LocalPlayer:GetAttribute("AfkTraining") == true,
+                onScopeLine = LocalPlayer:GetAttribute("OnScopeLine") == true,
+                reachStage = LocalPlayer:GetAttribute("ReachStage") or "n/a",
+                maxShootZ = getMaxShootZ(),
+                caught = LocalPlayer:GetAttribute("Caught") or 0,
+                noelWaveOn = CFG.loopFlags.xmasWave == true,
+                kaitunOn = CFG.loopFlags.kaitun == true,
+            }
+        end)
+    end
+
+    -- -----------------------------------------------------------------
+    -- TAB 1: Farm
+    -- -----------------------------------------------------------------
+    RUM.AddToggle({
+        Name = "Auto Shoot Herd (In-Range Best Pet)",
+        Tab = "Farm",
+        Default = false,
+        Callback = function(on)
+            if on then
+                startLoop("herd", "Auto Shoot Herd", doShootHerdStep, math.max(0.2, CFG.delaySec))
+            else
+                stopLoop("herd")
+            end
+        end,
+    })
+
+    RUM.AddToggle({
+        Name = "Use Lucky Snipe Flag",
+        Tab = "Farm",
+        Default = true,
+        Callback = function(on)
+            CFG.luckySnipe = (on == true)
+        end,
+    })
+
+    RUM.AddToggle({
+        Name = "Auto AFK Boost (x2 Speed)",
+        Tab = "Farm",
+        Default = false,
+        Callback = function(on)
+            if on then
+                startLoop("afkBoost", "Auto AFK Boost", doAfkBoostStep, 0.5)
+            else
+                stopLoop("afkBoost")
+            end
+        end,
+    })
+
+    RUM.AddToggle({
+        Name = "Auto AFK Upgrade (Target)",
+        Tab = "Farm",
+        Default = false,
+        Callback = function(on)
+            if on then
+                startLoop("afkUpgrade", "Auto AFK Upgrade", doAfkUpgradeStep, 1.5)
+            else
+                stopLoop("afkUpgrade")
+            end
+        end,
+    })
+
+    RUM.AddToggle({
+        Name = "Auto Farm Upgrade (Plot)",
+        Tab = "Farm",
+        Default = false,
+        Callback = function(on)
+            if on then
+                startLoop("farmUpgrade", "Auto Farm Upgrade", doFarmUpgradeStep, 2.0)
+            else
+                stopLoop("farmUpgrade")
+            end
+        end,
+    })
+
+    RUM.AddDropdown({
+        Name = "Herd Zone",
+        Tab = "Farm",
+        Options = { "1", "2", "3", "4", "5" },
+        Default = tostring(CFG.herdZone),
+        Callback = function(opt)
+            CFG.herdZone = tonumber(opt) or 1
+        end,
+    })
+
+    RUM.AddSlider({
+        Name = "Loop Delay (x0.01s)",
+        Tab = "Farm",
+        Min = 10,
+        Max = 100,
+        Default = 25,
+        Callback = function(v)
+            CFG.delaySec = math.max(0.1, (tonumber(v) or 25) / 100)
+        end,
+    })
+
+    -- -----------------------------------------------------------------
+    -- TAB 2: Shop & Pets
+    -- -----------------------------------------------------------------
+    RUM.AddToggle({
+        Name = "Auto Egg Action / HoldPet",
+        Tab = "Shop & Pets",
+        Default = false,
+        Callback = function(on)
+            if on then
+                startLoop("egg", "Auto Egg Action", doEggActionStep, 1.2)
+            else
+                stopLoop("egg")
+            end
+        end,
+    })
+
+    RUM.AddToggle({
+        Name = "Auto Buy Gun",
+        Tab = "Shop & Pets",
+        Default = false,
+        Callback = function(on)
+            if on then
+                startLoop("buyGun", "Auto Buy Gun", function()
+                    fireRem("GunShopBuy", nil, CFG.gunTier)
+                end, 2.0)
+            else
+                stopLoop("buyGun")
+            end
+        end,
+    })
+
+    RUM.AddSlider({
+        Name = "Gun Shop Tier",
+        Tab = "Shop & Pets",
+        Min = 1,
+        Max = 20,
+        Default = CFG.gunTier,
+        Callback = function(v)
+            CFG.gunTier = math.clamp(tonumber(v) or 4, 1, 20)
+        end,
+    })
+
+    RUM.AddButton({
+        Name = "Buy Selected Gun Now",
+        Tab = "Shop & Pets",
+        Callback = function()
+            fireRem("GunShopBuy", nil, CFG.gunTier)
+        end,
+    })
+
+    RUM.AddButton({
+        Name = "Equip Selected Gun Now",
+        Tab = "Shop & Pets",
+        Callback = function()
+            fireRem("GunShopEquip", nil, CFG.gunTier)
+        end,
+    })
+
+    RUM.AddButton({
+        Name = "Claim & Equip Trail",
+        Tab = "Shop & Pets",
+        Callback = function()
+            fireRem("ClaimTrail", nil, CFG.trailId)
+            task.wait(0.1)
+            fireRem("EquipTrail", nil, CFG.trailId)
+        end,
+    })
+
+    RUM.AddButton({
+        Name = "Leave AFK Station",
+        Tab = "Shop & Pets",
+        Callback = function()
+            fireRem("AfkLeave")
+        end,
+    })
+
+    -- -----------------------------------------------------------------
+    -- TAB 3: Events & Misc
+    -- -----------------------------------------------------------------
+    RUM.AddToggle({
+        Name = "Auto Noel Wave (GunGame Kill All)",
+        Tab = "Events & Misc",
+        Default = false,
+        Callback = function(on)
+            if on then
+                startLoop("xmasWave", "Auto Noel Wave", doNoelWaveStep, 0.15)
+            else
+                stopLoop("xmasWave")
+            end
+        end,
+    })
+
+    RUM.AddButton({
+        Name = "Join Noel Wave (SleighRun)",
+        Tab = "Events & Misc",
+        Callback = function()
+            fireRem("SleighRunJoin")
+        end,
+    })
+
+    RUM.AddButton({
+        Name = "Leave Noel Wave (Home)",
+        Tab = "Events & Misc",
+        Callback = function()
+            fireRem("GunGameRespawn", nil, "home")
+        end,
+    })
+
+    RUM.AddToggle({
+        Name = "Auto Christmas Pass (Daily + Quests)",
+        Tab = "Events & Misc",
+        Default = false,
+        Callback = function(on)
+            if on then
+                startLoop("xmas", "Auto Christmas Pass", doChristmasPassStep, 4.0)
+            else
+                stopLoop("xmas")
+            end
+        end,
+    })
+
+    RUM.AddToggle({
+        Name = "Auto Free Chest & Rewards",
+        Tab = "Events & Misc",
+        Default = false,
+        Callback = function(on)
+            if on then
+                startLoop("rewards", "Auto Rewards", doEventsAndRewardsStep, 5.0)
+            else
+                stopLoop("rewards")
+            end
+        end,
+    })
+
+    RUM.AddToggle({
+        Name = "Infinite Jump",
+        Tab = "Events & Misc",
+        Default = false,
+        Callback = function(on)
+            CFG.infJump = (on == true)
+        end,
+    })
+
+    RUM.AddToggle({
+        Name = "NoClip",
+        Tab = "Events & Misc",
+        Default = false,
+        Callback = function(on)
+            CFG.noclip = (on == true)
+        end,
+    })
+
+    RUM.AddSlider({
+        Name = "WalkSpeed",
+        Tab = "Events & Misc",
+        Min = 16,
+        Max = 150,
+        Default = 16,
+        Callback = function(v)
+            CFG.walkSpeed = tonumber(v) or 16
+            local char = LocalPlayer.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if hum then hum.WalkSpeed = CFG.walkSpeed end
+        end,
+    })
+
+    RUM.AddDropdown({
+        Name = "Teleport Destination",
+        Tab = "Events & Misc",
+        Options = { "Shooting Line", "My Farm Plot", "My AFK Station", "Free Chest", "Free 2x Train", "Frost Machine" },
+        Default = CFG.selectedTp,
+        Callback = function(opt)
+            CFG.selectedTp = tostring(opt)
+        end,
+    })
+
+    RUM.AddButton({
+        Name = "Teleport Now",
+        Tab = "Events & Misc",
+        Callback = function()
+            teleportTo(CFG.selectedTp)
+        end,
+    })
+
+    RUM.AddButton({
+        Name = "Claim All Rewards Now",
+        Tab = "Events & Misc",
+        Callback = function()
+            doEventsAndRewardsStep()
+            doChristmasPassStep()
+        end,
+    })
+
+    -- -----------------------------------------------------------------
+    -- TAB 4: Kaitun
+    -- -----------------------------------------------------------------
+    RUM.AddToggle({
+        Name = "Auto Kaitun (Train <-> Farm)",
+        Tab = "Kaitun",
+        Default = false,
+        Callback = function(on)
+            if on then
+                startLoop("kaitun", "Auto Kaitun", doKaitunCycle, 0.5)
+            else
+                stopLoop("kaitun")
+            end
+        end,
+    })
+
+    RUM.AddSlider({
+        Name = "Train Time (sec)",
+        Tab = "Kaitun",
+        Min = 0,
+        Max = 300,
+        Default = CFG.kaitunTrainSec,
+        Callback = function(v)
+            CFG.kaitunTrainSec = math.clamp(tonumber(v) or 30, 0, 300)
+        end,
+    })
+
+    RUM.AddSlider({
+        Name = "Farm Time (sec)",
+        Tab = "Kaitun",
+        Min = 0,
+        Max = 300,
+        Default = CFG.kaitunFarmSec,
+        Callback = function(v)
+            CFG.kaitunFarmSec = math.clamp(tonumber(v) or 30, 0, 300)
+        end,
+    })
+
+    RUM.AddToggle({
+        Name = "Kaitun Auto Upgrades & Eggs",
+        Tab = "Kaitun",
+        Default = true,
+        Callback = function(on)
+            CFG.kaitunUpgrades = (on == true)
+        end,
+    })
+
+    RUM.AddToggle({
+        Name = "Kaitun Auto Claim Rewards",
+        Tab = "Kaitun",
+        Default = true,
+        Callback = function(on)
+            CFG.kaitunRewards = (on == true)
+        end,
+    })
+end
+
+-- =====================================================================
+-- 6. BOOTSTRAP & AUTO RE-REGISTER ON UI RELOAD
+-- =====================================================================
+task.spawn(function()
+    local RUM = RUM_waitUI(10)
+    if not RUM then
+        warn("[RUM] UI not found. Enable 'Auto load UI' in Key Hub.")
+        return
+    end
+    local ok, err = pcall(RUM_registerControls, RUM)
+    if not ok then
+        warn("[RUM] Failed to register controls: " .. tostring(err))
+        if type(RUM.reportError) == "function" then pcall(RUM.reportError, "UI register", err) end
+        return
+    end
+    local current = RUM
+    while true do
+        task.wait(2)
+        local u = RUM_findUI()
+        if u and u ~= current then
+            current = u
+            local ok2, err2 = pcall(RUM_registerControls, u)
+            if not ok2 then warn("[RUM] Re-register failed: " .. tostring(err2)) end
+        end
+    end
+end)
