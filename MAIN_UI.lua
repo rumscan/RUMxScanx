@@ -585,11 +585,19 @@ end
 local idleConnection = nil
 local idleNotice = nil
 local lastIdleWarningAt = -math.huge
-local afkState = {lastActionAt=-math.huge,attempts=0,sent=0,failed=0,virtualUser=nil}
+local afkState = {lastActionAt=-math.huge,attempts=0,sent=0,failed=0,virtualUser=nil,disabledConns={},token=0}
 function afkState.resolveVirtualUser()
     local ok, service = pcall(function() return game:GetService('VirtualUser') end)
     if ok and service then return service end
     return nil
+end
+function afkState.restoreIdledConns()
+    for _, c in ipairs(afkState.disabledConns) do
+        pcall(function()
+            if type(c.Enable) == 'function' then c:Enable() end
+        end)
+    end
+    table.clear(afkState.disabledConns)
 end
 function afkState.sendAntiAFKInput()
     local service=afkState.virtualUser or afkState.resolveVirtualUser()
@@ -598,23 +606,26 @@ function afkState.sendAntiAFKInput()
     local camera=workspace.CurrentCamera
     local cf=camera and camera.CFrame or CFrame.new()
     local at=Vector2.new(0,0)
-    -- Prefer a single click (no risk of leaving a mouse button held on callback errors).
+    -- Prefer Button2Down + brief hold + Button2Up (more reliable than ClickButton2 on Delta/mobile).
     local ok,err=pcall(function()
+        service:CaptureController()
+        service:Button2Down(at,cf)
+        task.wait(0.1)
+        service:Button2Up(at,cf)
+    end)
+    if ok then return true,'VirtualUser:Button2Down/Up' end
+    local second,another=pcall(function()
         service:CaptureController()
         service:ClickButton2(at,cf)
     end)
-    if ok then return true,'VirtualUser:ClickButton2' end
-    -- Older clients may expose only Button2Down and Button2Up.
-    local second,another=pcall(function()
-        service:CaptureController()
-        service:Button2Down(at,cf)
-        service:Button2Up(at,cf)
-    end)
-    if second then return true,'VirtualUser:Button2Down/Up' end
+    if second then return true,'VirtualUser:ClickButton2' end
     return false,tostring(err)..' / '..tostring(another)
 end
 local function applyAntiAFK()
+    afkState.token += 1
+    local myToken = afkState.token
     if idleConnection then idleConnection:Disconnect();idleConnection=nil end
+    afkState.restoreIdledConns()
     lastIdleWarningAt=-math.huge
     afkState.lastActionAt=-math.huge
     if not settings.antiAFK then
@@ -622,22 +633,35 @@ local function applyAntiAFK()
         status('Anti AFK','Off')
         return true
     end
+    -- Disable default Roblox Idled listeners when executor supports getconnections.
+    local disabledCount = 0
+    if type(getconnections) == 'function' then
+        pcall(function()
+            for _, c in ipairs(getconnections(player.Idled)) do
+                if type(c.Disable) == 'function' then
+                    c:Disable()
+                    table.insert(afkState.disabledConns, c)
+                    disabledCount += 1
+                end
+            end
+        end)
+    end
     afkState.virtualUser=afkState.resolveVirtualUser()
-    if not afkState.virtualUser then
-        status('Anti AFK','Unavailable: this client has no VirtualUser service')
+    if not afkState.virtualUser and disabledCount == 0 then
+        status('Anti AFK','Unavailable: no VirtualUser or getconnections')
         return false,'VirtualUser API unavailable in this client'
     end
     idleConnection=player.Idled:Connect(function(secondsIdle)
-        if not alive or not settings.antiAFK then return end
+        if not alive or not settings.antiAFK or afkState.token ~= myToken then return end
         local elapsed=math.floor(tonumber(secondsIdle) or 0)
         local now=os.clock()
-        if now-afkState.lastActionAt<30 then return end -- prevent duplicate clicks from repeating Idled events
+        if now-afkState.lastActionAt<30 then return end
         afkState.lastActionAt=now
         afkState.attempts=afkState.attempts+1
         local ok,method=afkState.sendAntiAFKInput()
         if ok then
             afkState.sent=afkState.sent+1
-            status('Anti AFK','Input sent ('..tostring(method)..'); timeout avoidance UNVERIFIED')
+            status('Anti AFK','Input sent ('..tostring(method)..') | disabled='..tostring(disabledCount))
             log('ACTION','Anti AFK','VirtualUser input dispatched after '..tostring(elapsed)..'s idle')
         else
             afkState.failed=afkState.failed+1
@@ -650,8 +674,30 @@ local function applyAntiAFK()
             if idleNotice then idleNotice('Idle '..tostring(math.floor(elapsed/60))..' min; verify activity') end
         end
     end)
+    -- Periodic keep-alive pulse every 10 minutes as a safety net on mobile/Delta.
+    if afkState.virtualUser then
+        task.spawn(function()
+            while alive and settings.antiAFK and afkState.token == myToken do
+                for _ = 1, 600 do
+                    if not alive or not settings.antiAFK or afkState.token ~= myToken then return end
+                    task.wait(1)
+                end
+                if not alive or not settings.antiAFK or afkState.token ~= myToken then return end
+                afkState.attempts += 1
+                local ok, method = afkState.sendAntiAFKInput()
+                if ok then
+                    afkState.sent += 1
+                    afkState.lastActionAt = os.clock()
+                    log('ACTION', 'Anti AFK', 'Periodic keep-alive sent (' .. tostring(method) .. ')')
+                else
+                    afkState.failed += 1
+                    log('ERROR', 'Anti AFK', 'Periodic keep-alive failed: ' .. tostring(method))
+                end
+            end
+        end)
+    end
     status('Idle alerts','Connected to Player.Idled')
-    status('Anti AFK','Armed: waiting for idle event; live 20-min test required')
+    status('Anti AFK','Armed (Button2Down/Up + 10m pulse | disabled='..tostring(disabledCount)..')')
     return true
 end
 
@@ -3338,7 +3384,9 @@ local function closeNative()
   for _, c in ipairs(list) do pcall(function() c:Disconnect() end) end
  end
  if noclipConnection then pcall(function() noclipConnection:Disconnect() end); noclipConnection = nil end
+ afkState.token += 1
  if idleConnection then pcall(function() idleConnection:Disconnect() end); idleConnection = nil end
+ pcall(afkState.restoreIdledConns)
  pcall(disarmRuntime)
  pcall(extras.stopAll)
  pcall(function() local d = globalEnv.RUM_DEBUG; if type(d) == 'table' and d.Remotes then d.Remotes.Stop() end end)
