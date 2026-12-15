@@ -1,5 +1,5 @@
 -- =====================================================================
--- RUM AUTO PRO x SCANxGemini V4.0.5 OBSIDIAN UX (Compact AI/ Subfolder Export for 7B/Local Agents + Full Evidence Pack)
+-- RUM AUTO PRO x SCANxGemini V4.0.7 OBSIDIAN UX (Passive Noise Filter, Universal Stat Watcher, Clean AI/ Brief Semantics, World Attrs, LoopRole)
 -- Unified master build combining:
 --   * GPT V3.4 Standard Base: UTF-8 multi-byte safeJsonText, persisted UiSettings,
 --     generation-tracked UiTasks lifecycle, clean teardown report, buffer cleanup
@@ -196,7 +196,7 @@ do
 end
 
 local AP = {
-    VERSION = "4.0.5-obsidian-pro",
+    VERSION = "4.0.7-obsidian-pro",
     SELF_TEST_TOTAL = 85,
     PLACE_ID = game.PlaceId,
     UNIVERSE_ID = (function() local ok, v = pcall(function() return game.GameId end); return ok and tonumber(v) or 0 end)(),
@@ -2077,8 +2077,27 @@ local STATE = {
     consoleStats = { total = 0, warnings = 0, errors = 0, noticesLinked = 0 },
     maxConsoleLogs = 600,
     lastAction = nil,
+    passiveNoiseKeys = {},
 }
 AP.State = STATE
+function STATE.calibratePassiveNoise(durationSec)
+    local dur = math.max(0.5, math.min(2.5, tonumber(durationSec) or 1.2))
+    local s0 = STATE.snapshot()
+    task.wait(dur)
+    if AP.closed then return 0 end
+    local s1 = STATE.snapshot()
+    local added = 0
+    for k in pairs(STATE.diff(s0, s1)) do
+        if not STATE.passiveNoiseKeys[k] then
+            STATE.passiveNoiseKeys[k] = true
+            added = added + 1
+        end
+    end
+    if added > 0 then
+        logMsg("INFO", ("Passive noise filter: detected %d auto-ticking keys."):format(added))
+    end
+    return added
+end
 
 local STATE_FOLDERS = { __rumInternal = true, Data = true, PlayerData = true, Stats = true, State = true, Inventory = true, Pets = true, Animals = true, Items = true, Weapons = true, Quests = true, Rewards = true, Upgrades = true, Currencies = true, Currency = true, Profile = true, Training = true, Plot = true, Plots = true, Cooldowns = true }
 STATE.ramDataRef = nil
@@ -3037,6 +3056,20 @@ local function recordOutgoing(method, via, remote, ...)
         if pPos and #r.exactPositions < 15 then
             r.exactPositions[#r.exactPositions + 1] = { t = tRelNow, subCommand = subCmd, pos = pPos, look = pLook }
         end
+        if not r.sampleContext and preSnap then
+            local flags, heldTool = {}, nil
+            for sk, sv in pairs(preSnap) do
+                if type(sv) == "boolean" and sk:sub(1, 11) == "PlayerAttr." then
+                    flags[sk:sub(12)] = sv
+                end
+            end
+            local tlStr = preSnap["Tools.list"]
+            if type(tlStr) == "string" then
+                local eqTool = tlStr:match("([^,]+)%*")
+                if eqTool and #eqTool > 0 then heldTool = eqTool end
+            end
+            r.sampleContext = { activeFlags = (next(flags) ~= nil) and flags or nil, heldTool = heldTool }
+        end
         created = entry
         r.lastOutEntry = entry
         SPY.logs[#SPY.logs + 1] = entry
@@ -3076,7 +3109,8 @@ local function recordOutgoing(method, via, remote, ...)
             task.delay(0.65, function()
                 if AP.closed then return end
                 local tSnap1 = os.clock()
-                local okD, diff = pcall(function() return STATE.diff(preSnap, STATE.snapshot()) end)
+                local postSnapNow = STATE.snapshot()
+                local okD, diff = pcall(function() return STATE.diff(preSnap, postSnapNow, STATE.passiveNoiseKeys) end)
                 PERF.recordSnapshotMs((os.clock() - tSnap1) * 1000)
                 local hadDiff = (okD and type(diff) == "table" and next(diff) ~= nil)
                 local tier, overlaps = AP.resolveCallEvidenceTier(callWindowId, now, hadDiff, 0.65)
@@ -4556,7 +4590,87 @@ function TRACK.getWorldHistoryReport()
     }
 end
 
-local REC = { active = false, startedAt = 0, events = {}, maxEvents = 6000, conns = {} }
+local REC = { active = false, startedAt = 0, events = {}, caughtEvents = {}, maxEvents = 6000, conns = {} }
+local function collectOpenGuis(ownUi)
+    local openList = {}
+    if not playerGui then return openList end
+    pcall(function()
+        for _, sg in ipairs(playerGui:GetChildren()) do
+            if sg ~= ownUi and sg:IsA("LayerCollector") and sg.Enabled then
+                local openFrames = {}
+                for _, d in ipairs(sg:GetDescendants()) do
+                    if (d:IsA("Frame") or d:IsA("CanvasGroup") or d:IsA("ScrollingFrame")) and d.Visible then
+                        local nm = d.Name:lower()
+                        if nm:find("main", 1, true) or nm:find("frame", 1, true) or nm:find("panel", 1, true)
+                            or nm:find("window", 1, true) or nm:find("shop", 1, true) or nm:find("pass", 1, true)
+                            or nm:find("index", 1, true) or nm:find("quest", 1, true) or nm:find("bag", 1, true)
+                            or nm:find("inv", 1, true) or nm:find("pet", 1, true) then
+                            openFrames[#openFrames + 1] = d.Name
+                            if #openFrames >= 8 then break end
+                        end
+                    end
+                end
+                openList[#openList + 1] = { name = sg.Name, openFrames = (#openFrames > 0) and openFrames or nil }
+                if #openList >= 24 then break end
+            end
+        end
+    end)
+    return openList
+end
+local function getExactCharacterPosition()
+    local posOut, lookOut = nil, nil
+    pcall(function()
+        local ch = LocalPlayer.Character
+        if not ch then return end
+        local root = ch:FindFirstChild("HumanoidRootPart") or ch.PrimaryPart
+        local cf, v = nil, nil
+        if root and typeof(root.CFrame) == "CFrame" then cf = root.CFrame; v = cf.Position
+        elseif root and typeof(root.Position) == "Vector3" then v = root.Position
+        elseif ch:IsA("Model") then
+            local okPv, pv = pcall(function() return ch:GetPivot() end)
+            if okPv and typeof(pv) == "CFrame" then cf = pv; v = pv.Position end
+        end
+        if typeof(v) == "Vector3" and v.X == v.X and v.Y == v.Y and v.Z == v.Z then
+            posOut = { x = U.round(v.X, 2), y = U.round(v.Y, 2), z = U.round(v.Z, 2) }
+            if cf then
+                local lv = cf.LookVector
+                if typeof(lv) == "Vector3" and lv.X == lv.X and lv.Y == lv.Y and lv.Z == lv.Z then
+                    lookOut = { x = U.round(lv.X, 2), y = U.round(lv.Y, 2), z = U.round(lv.Z, 2) }
+                end
+            end
+        end
+    end)
+    return posOut, lookOut
+end
+local function collectRemotesInWindow(centerClock, halfWinSec, minSeqHint)
+    local hw = tonumber(halfWinSec) or 2.0
+    local found = {}
+    for i = #SPY.logs, 1, -1 do
+        local e = SPY.logs[i]
+        if type(e) == "table" and type(e.clock) == "number" then
+            local dt = e.clock - centerClock
+            if math.abs(dt) <= hw then
+                found[#found + 1] = {
+                    eventId = e.eventId,
+                    seq = e.seq,
+                    dtSec = U.round(dt, 3),
+                    remote = e.remote,
+                    method = e.method,
+                    subCommand = e.subCommand,
+                    argsLuau = e.argsLuau,
+                    playerPos = e.playerPos,
+                    outcome = e.outcome,
+                    evidenceTier = e.evidenceTier,
+                }
+                if #found >= 30 then break end
+            elseif dt < -hw and (not minSeqHint or (tonumber(e.seq) or 0) < minSeqHint) then
+                break
+            end
+        end
+    end
+    table.sort(found, function(a, b) return (tonumber(a.seq) or 0) < (tonumber(b.seq) or 0) end)
+    return found
+end
 AP.Recorder = REC
 
 function REC.push(kind, path, detail)
@@ -4650,19 +4764,168 @@ function REC.start()
             if plr == nil or plr == LocalPlayer then REC.push("promptTriggered", U.safePath(prompt), { actionText = prompt.ActionText, objectText = prompt.ObjectText }) end
         end)
     end
+    local lastCaughtBeforeSnap = nil
+    local lastCaughtBeforePos = nil
+    local lastCaughtBeforeGui = nil
+    local lastCaughtBeforeClock = 0
+    local function refreshCaughtPreBuffer()
+        if not REC.active or AP.closed then return end
+        local nowC = os.clock()
+        if (nowC - lastCaughtBeforeClock) >= 0.25 then
+            lastCaughtBeforeClock = nowC
+            lastCaughtBeforeSnap = STATE.snapshot()
+            lastCaughtBeforePos = getExactCharacterPosition()
+            lastCaughtBeforeGui = collectOpenGuis(uiRoot)
+        end
+    end
+    local function attachCaughtWatcher(inst)
+        if typeof(inst) ~= "Instance" or not inst:IsA("ValueBase") then return end
+        if tostring(inst.Name):lower() ~= "caught" then return end
+        if hooked[inst] then return end
+        hooked[inst] = true
+        local prevCaught = tonumber(inst.Value)
+        rConn(inst:GetPropertyChangedSignal("Value"), function()
+            if not REC.active or AP.closed then return end
+            local curNum = tonumber(inst.Value)
+            local beforeNum = prevCaught
+            prevCaught = curNum
+            if curNum ~= nil and beforeNum ~= nil and curNum > beforeNum then
+                local caughtClock = os.clock()
+                local caughtTRel = U.round(caughtClock - REC.startedAt, 3)
+                local preSnap = lastCaughtBeforeSnap or STATE.snapshot()
+                local prePos = lastCaughtBeforePos or getExactCharacterPosition()
+                local preGui = lastCaughtBeforeGui or collectOpenGuis(uiRoot)
+                local postSnap = STATE.snapshot()
+                local postPos = getExactCharacterPosition()
+                local postGui = collectOpenGuis(uiRoot)
+                local caughtRec = {
+                    t = caughtTRel,
+                    clock = caughtClock,
+                    statPath = U.safePath(inst),
+                    before = beforeNum,
+                    after = curNum,
+                    delta = curNum - beforeNum,
+                    character = {
+                        beforePos = prePos,
+                        afterPos = postPos,
+                    },
+                    guiOpen = {
+                        before = preGui,
+                        after = postGui,
+                    },
+                    beforeSnapshot = preSnap,
+                    afterSnapshot = postSnap,
+                    remotesWindowPlusMinus2s = collectRemotesInWindow(caughtClock, 2.0),
+                    remotesAfterWindowPlus2s = nil,
+                }
+                REC.caughtEvents[#REC.caughtEvents + 1] = caughtRec
+                if #REC.caughtEvents > 500 then table.remove(REC.caughtEvents, 1) end
+                REC.push("caughtIncreased", caughtRec.statPath, {
+                    before = beforeNum,
+                    after = curNum,
+                    delta = curNum - beforeNum,
+                    beforePos = prePos,
+                    afterPos = postPos,
+                    guiOpenCount = #postGui,
+                    remotesInWindow = #caughtRec.remotesWindowPlusMinus2s,
+                })
+                -- Re-sample +2s after Caught increases so remotes fired right after Caught are also captured
+                task.delay(2.05, function()
+                    if AP.closed then return end
+                    local fullWin = collectRemotesInWindow(caughtClock, 2.0)
+                    caughtRec.remotesWindowPlusMinus2s = fullWin
+                    caughtRec.remotesAfterWindowPlus2s = collectRemotesInWindow(caughtClock + 1.0, 1.0)
+                end)
+                lastCaughtBeforeSnap = postSnap
+                lastCaughtBeforePos = postPos
+                lastCaughtBeforeGui = postGui
+            end
+        end)
+    end
+    -- Keep pre-Caught snapshot fresh whenever any remote is sent or any stat changes
     local ls = LocalPlayer:FindFirstChild("leaderstats")
     if ls then
         for _, v in ipairs(ls:GetChildren()) do
             if v:IsA("ValueBase") then
+                attachCaughtWatcher(v)
                 local prev = v.Value
                 rConn(v:GetPropertyChangedSignal("Value"), function()
                     local cur = v.Value
                     REC.push("statChanged", "leaderstats." .. v.Name, { before = prev, after = cur })
                     prev = cur
+                    refreshCaughtPreBuffer()
                 end)
             end
         end
+        rConn(ls.ChildAdded, attachCaughtWatcher)
     end
+    rConn(LocalPlayer.DescendantAdded, function(d)
+        if d:IsA("ValueBase") and tostring(d.Name):lower() == "caught" then
+            attachCaughtWatcher(d)
+        end
+    end)
+    -- V4.0.7 Universal Attribute Stat Watcher (catches PlayerAttr.Caught, Kills, Wins, Ores, Fish, etc. outside passiveNoiseKeys)
+    local prevAttrVals = {}
+    pcall(function()
+        for k, v in pairs(LocalPlayer:GetAttributes()) do
+            if type(v) == "number" then prevAttrVals[k] = v end
+        end
+    end)
+    local lastAttrEvtClock = {}
+    rConn(LocalPlayer.AttributeChanged, function(attrName)
+        if not REC.active or AP.closed then return end
+        local fullKey = "PlayerAttr." .. tostring(attrName)
+        if STATE.passiveNoiseKeys[fullKey] then return end
+        local curVal = LocalPlayer:GetAttribute(attrName)
+        if type(curVal) ~= "number" then return end
+        local beforeVal = prevAttrVals[attrName]
+        prevAttrVals[attrName] = curVal
+        if beforeVal == nil or curVal <= beforeVal then return end
+        local nowC = os.clock()
+        if (nowC - (lastAttrEvtClock[attrName] or 0)) < 0.35 then return end
+        lastAttrEvtClock[attrName] = nowC
+        local caughtTRel = U.round(nowC - REC.startedAt, 3)
+        local preSnap = lastCaughtBeforeSnap or STATE.snapshot()
+        local prePos = lastCaughtBeforePos or getExactCharacterPosition()
+        local preGui = lastCaughtBeforeGui or collectOpenGuis(uiRoot)
+        local postSnap = STATE.snapshot()
+        local postPos = getExactCharacterPosition()
+        local postGui = collectOpenGuis(uiRoot)
+        local caughtRec = {
+            t = caughtTRel, clock = nowC, statPath = fullKey,
+            before = beforeVal, after = curVal, delta = curVal - beforeVal,
+            character = { beforePos = prePos, afterPos = postPos },
+            guiOpen = { before = preGui, after = postGui },
+            beforeSnapshot = preSnap, afterSnapshot = postSnap,
+            remotesWindowPlusMinus2s = collectRemotesInWindow(nowC, 2.0),
+            remotesAfterWindowPlus2s = nil,
+        }
+        REC.caughtEvents[#REC.caughtEvents + 1] = caughtRec
+        if #REC.caughtEvents > 500 then table.remove(REC.caughtEvents, 1) end
+        REC.push("statIncreased", fullKey, {
+            before = beforeVal, after = curVal, delta = curVal - beforeVal,
+            beforePos = prePos, afterPos = postPos, guiOpenCount = #postGui,
+            remotesInWindow = #caughtRec.remotesWindowPlusMinus2s,
+        })
+        task.delay(2.05, function()
+            if AP.closed then return end
+            caughtRec.remotesWindowPlusMinus2s = collectRemotesInWindow(nowC, 2.0)
+            caughtRec.remotesAfterWindowPlus2s = collectRemotesInWindow(nowC + 1.0, 1.0)
+        end)
+        lastCaughtBeforeSnap = postSnap
+        lastCaughtBeforePos = postPos
+        lastCaughtBeforeGui = postGui
+    end)
+    -- Non-blocking 1.2s passive noise calibration on REC start + periodic pre-buffer refresh
+    task.spawn(function()
+        pcall(STATE.calibratePassiveNoise, 1.2)
+    end)
+    task.spawn(function()
+        while REC.active and not AP.closed do
+            refreshCaughtPreBuffer()
+            task.wait(0.6)
+        end
+    end)
     local function watchTool(t)
         if not t:IsA("Tool") or hooked[t] then return end
         hooked[t] = true
@@ -5593,6 +5856,19 @@ function WORLD.scanNow()
         end
         table.sort(tagSummary, function(a, b) return a.count > b.count end)
     end
+    local function readSafeAttrs(inst)
+        local out, cnt = {}, 0
+        local okA, raw = pcall(function() return inst:GetAttributes() end)
+        if okA and type(raw) == "table" then
+            for k, v in pairs(raw) do
+                if cnt >= 16 then break end
+                if type(v) == "number" or type(v) == "boolean" or (type(v) == "string" and #v <= 64) then
+                    out[tostring(k)] = v; cnt = cnt + 1
+                end
+            end
+        end
+        return (cnt > 0) and out or nil
+    end
     local zoneKw = { "world", "zone", "island", "area", "stage", "map", "dungeon", "raid", "boss", "arena", "plot", "farm", "mine", "shop", "egg", "spawn", "lobby", "mob", "enem", "npc" }
     for _, ch in ipairs(workspace:GetChildren()) do
         if ch:IsA("Folder") or ch:IsA("Model") then
@@ -5601,14 +5877,14 @@ function WORLD.scanNow()
                 local ln = ch.Name:lower()
                 for _, kw in ipairs(zoneKw) do
                     if ln:find(kw, 1, true) then
-                        zones[#zones + 1] = { name = ch.Name, className = ch.ClassName, matchedKeyword = kw, childCount = #ch:GetChildren(), pos = posOf(ch) }
+                        zones[#zones + 1] = { name = ch.Name, className = ch.ClassName, matchedKeyword = kw, childCount = #ch:GetChildren(), pos = posOf(ch), attrs = readSafeAttrs(ch) }
                         break
                     end
                 end
             end
         end
     end
-    -- V4.0.4 On-Demand Target/Stand/Zone Anchors (captures non-Humanoid models/parts inside gameplay folders during 2. SCAN)
+    -- V4.0.7 On-Demand Target/Stand/Zone Anchors with GetAttributes() (0 playtest FPS cost)
     local targetAnchors = {}
     local anchorKw = { "mob", "enem", "pet", "animal", "target", "boss", "farm", "stage", "stand", "shoot", "range", "egg", "shop", "zone", "station", "pad" }
     for _, ch in ipairs(workspace:GetChildren()) do
@@ -5622,14 +5898,15 @@ function WORLD.scanNow()
                 if okKids and type(kids) == "table" then
                     for ki, item in ipairs(kids) do
                         if #targetAnchors >= 120 or ki > 40 then break end
-                        if item:IsA("Model") or item:IsA("BasePart") then
+                        if item:IsA("Model") or item:IsA("BasePart") or item:IsA("Folder") then
                             local p = posOf(item)
-                            if p then
+                            local ia = readSafeAttrs(item)
+                            if p or ia then
                                 local sz = nil
                                 if item:IsA("BasePart") then
                                     sz = { x = U.round(item.Size.X, 1), y = U.round(item.Size.Y, 1), z = U.round(item.Size.Z, 1) }
                                 end
-                                targetAnchors[#targetAnchors + 1] = { folder = ch.Name, name = item.Name, className = item.ClassName, path = U.safePath(item), pos = p, size = sz }
+                                targetAnchors[#targetAnchors + 1] = { folder = ch.Name, name = item.Name, className = item.ClassName, path = U.safePath(item), pos = p, size = sz, attrs = ia }
                             end
                         end
                     end
@@ -6634,11 +6911,20 @@ function GPA.analyze(remotesSummary)
     local function addEvType(d, t) d.evidenceTypes[t] = true end
     local remoteAnalysis = {}
 
+    local DEV_ADMIN_KW = { "admin", "dev", "analytics", "telemetry", "metric", "debug", "favoriteanswer" }
     for _, r in ipairs(remotesSummary or {}) do
         local subParts = {}
         for k in pairs(r.subCommands or {}) do subParts[#subParts + 1] = tostring(k) end
         local hay = tostring(r.name or "") .. " " .. tostring(r.remote or "") .. " " .. table.concat(subParts, " ")
-        local def, hitKw = GPA.classifyDomainForText(hay)
+        local lowNm = tostring(r.name or r.remote or ""):lower()
+        local isDevOrTel = false
+        for _, dkw in ipairs(DEV_ADMIN_KW) do
+            if lowNm:find(dkw, 1, true) then isDevOrTel = true; break end
+        end
+        local def, hitKw = nil, nil
+        if not isDevOrTel then
+            def, hitKw = GPA.classifyDomainForText(hay)
+        end
         local verifyProfile = (def and def.verifyProfile) or "standard"
         local econRole, econKeys = GPA.classifyEconomyRole(r)
         local callsPerMin = U.round((r.callsOut or 0) / sessionMin, 2)
@@ -6748,7 +7034,7 @@ function GPA.analyze(remotesSummary)
             + ((callsPerMin >= 3) and 25 or 0)
             + (hasVerified and 25 or (hasCorrelatedPositive and 12 or 0))
             + ((econRole == "RESOURCE_FAUCET" or econRole == "RESOURCE_CONVERTER") and 15 or 0))
-        local tier = (cScore >= 55) and "MAIN_CORE" or ((cScore >= 25) and "SIDE_SUPPORT" or "META_UTILITY")
+        local tier = isDevOrTel and "DEV_OR_TELEMETRY" or ((cScore >= 55) and "MAIN_CORE" or ((cScore >= 25) and "SIDE_SUPPORT" or "META_UTILITY"))
 
         -- P0 Strict Per-Function & Per-Outcome Readiness Gate
         local readiness
@@ -8845,6 +9131,7 @@ local function buildRemoteSummaryAndStarter(customRemotesList)
                 bufferInfos = (#r.bufferInfos > 0) and r.bufferInfos or nil,
                 decodedChains = (#r.decodedChains > 0) and r.decodedChains or nil,
                 exactPositions = (#(r.exactPositions or {}) > 0) and r.exactPositions or nil,
+                sampleContext = r.sampleContext,
                 sampleCalls = r.sampleCalls, sampleReturns = r.sampleReturns, sampleIncoming = r.sampleIncoming,
                 stateDiffKeys = r.stateDiffKeys, triggers = r.triggers, callers = r.callers,
                 failureNotices = r.failureNotices, preconditions = preconds,
@@ -9313,9 +9600,9 @@ function AP.exportAll(opts)
         pushFile(FS.writeJson("05_WORLD_AUTO_MAP.json", WORLD.lastReport or { status = "not_scanned" }, { role = "world_auto_map", backend = opts.backend }))
         pushFile(FS.writeJson("06_UI_AND_CALLBACKS.json", UI_MAP.lastReport or { status = "not_scanned" }, { role = "ui_callbacks", backend = opts.backend }))
         pushFile(FS.writeJson("07_PLAYTEST_TIMELINE.json", {
-            schema = "RUM_AUTOPRO_PLAYTEST_V2_3", eventsCount = #REC.events, noticesCount = #STATE.notices,
-            consoleLogsCount = #STATE.consoleLogs, consoleStats = STATE.consoleStats,
-            events = REC.events, notices = STATE.notices, consoleLogs = STATE.consoleLogs,
+            schema = "RUM_AUTOPRO_PLAYTEST_V2_4", eventsCount = #REC.events, caughtIncreasesCount = #(REC.caughtEvents or {}),
+            noticesCount = #STATE.notices, consoleLogsCount = #STATE.consoleLogs, consoleStats = STATE.consoleStats,
+            caughtIncreases = REC.caughtEvents or {}, events = REC.events, notices = STATE.notices, consoleLogs = STATE.consoleLogs,
         }, { role = "playtest_timeline", backend = opts.backend }))
         pcall(SOS.save, { backend = opts.backend })
         local fuzzMetrics = FUZZ.getFuzzMetrics()
@@ -9570,10 +9857,18 @@ function AP.exportAll(opts)
                 return nil
             end
 
-            -- Map readiness, pairedRemotes (from actionChains) & sampleArgs
-            local readyByRem = {}
+            -- Map readiness, economyRole/loopRole, tier, pairedRemotes (from actionChains) & sampleArgs
+            local readyByRem, roleByRem, tierByRem = {}, {}, {}
             for _, ra in ipairs((gameplayAnalysis and gameplayAnalysis.remoteGameplayMap) or {}) do
-                if type(ra) == "table" and ra.remote then readyByRem[ra.remote] = ra.readinessForAuto end
+                if type(ra) == "table" and ra.remote then
+                    readyByRem[ra.remote] = ra.readinessForAuto
+                    tierByRem[ra.remote] = ra.tier
+                    local er = ra.economyRole
+                    roleByRem[ra.remote] = (er == "RESOURCE_FAUCET" and "Faucet")
+                        or (er == "RESOURCE_CONVERTER" and "Converter")
+                        or (er == "RESOURCE_SINK_UPGRADE" and "Sink")
+                        or "Support"
+                end
             end
             local pairedMap = {}
             local chains = (autoIntelPack and autoIntelPack.timingAndActionChains and autoIntelPack.timingAndActionChains.actionChains) or {}
@@ -9589,37 +9884,83 @@ function AP.exportAll(opts)
 
             local briefRemotes = {}
             for _, r in ipairs(remotesSummary or {}) do
-                if (r.callsOut or 0) > 0 then
+                if (r.callsOut or 0) > 0 and tierByRem[r.remote] ~= "DEV_OR_TELEMETRY" then
                     local sc = (r.sampleCalls and r.sampleCalls[1]) or nil
                     local sosRec = SOS.doc and SOS.doc.byRemote and SOS.doc.byRemote[r.remote]
-                    local sampleArgs = (sosRec and sosRec.seeds and sosRec.seeds[1] and sosRec.seeds[1].argsJson) or nil
+                    local sampleArgsArr = (sosRec and sosRec.seeds and sosRec.seeds[1] and type(sosRec.seeds[1].argsJson) == "table") and sosRec.seeds[1].argsJson or {}
+                    local sampleArgsLuau = (sc and sc.argsLuau) or "{}"
                     local pPos = nil
                     if type(r.exactPositions) == "table" and r.exactPositions[1] and r.exactPositions[1].pos then
                         pPos = posArr(r.exactPositions[1].pos)
                     end
-                    local reqAttrs = {}
-                    local hasReqAttr = false
+                    -- Separate true contrast preconditions (OBSERVED_SEPARATION) from observedRanges (SUCCESS_ONLY)
+                    local reqAttrs, obsRanges = {}, {}
                     if r.preconditions and type(r.preconditions.numericRules) == "table" then
                         for _, nr in ipairs(r.preconditions.numericRules) do
                             if nr.stateKey and nr.successMin ~= nil then
-                                reqAttrs[nr.stateKey] = ">=" .. tostring(nr.successMin)
-                                hasReqAttr = true
+                                if nr.confidence == "OBSERVED_SEPARATION" or nr.rule == "OBSERVED_MIN_THRESHOLD" then
+                                    reqAttrs[nr.stateKey] = ">=" .. tostring(nr.successMin)
+                                else
+                                    obsRanges[nr.stateKey] = tostring(nr.successMin) .. ".." .. tostring(nr.successMax or nr.successMin)
+                                end
                             end
+                        end
+                    end
+                    -- Collect deduped failureReasons
+                    local failReasons, seenF = {}, {}
+                    for _, fn0 in ipairs(r.failureNotices or {}) do
+                        local s = tostring(fn0 or "")
+                        if #s > 0 and not seenF[s] and #failReasons < 6 then seenF[s] = true; failReasons[#failReasons + 1] = s end
+                    end
+                    if r.preconditions and type(r.preconditions.observedFailureReasons) == "table" then
+                        for _, fr0 in ipairs(r.preconditions.observedFailureReasons) do
+                            local s = tostring(type(fr0) == "table" and fr0.reason or fr0 or "")
+                            if #s > 0 and not seenF[s] and #failReasons < 6 then seenF[s] = true; failReasons[#failReasons + 1] = s end
+                        end
+                    end
+                    -- Build per-subCommand samples for router remotes
+                    local subCmdOut = nil
+                    if type(r.subCommands) == "table" and next(r.subCommands) ~= nil then
+                        subCmdOut = {}
+                        for scName in pairs(r.subCommands) do
+                            local scArgs, scLuau, scPos = {}, nil, nil
+                            if sosRec and type(sosRec.seeds) == "table" then
+                                for _, sd in ipairs(sosRec.seeds) do
+                                    if sd.subCommand == scName then
+                                        if type(sd.argsJson) == "table" then scArgs = sd.argsJson end
+                                        scLuau = sd.argsLuau
+                                        break
+                                    end
+                                end
+                            end
+                            for _, ep in ipairs(r.exactPositions or {}) do
+                                if ep.subCommand == scName and ep.pos then scPos = posArr(ep.pos); break end
+                            end
+                            subCmdOut[scName] = { sampleArgs = scArgs, sampleArgsLuau = scLuau, playerPos = scPos }
                         end
                     end
                     local diffKeys = {}
                     for dk in pairs(r.stateDiffKeys or {}) do diffKeys[#diffKeys + 1] = dk end
                     table.sort(diffKeys)
                     while #diffKeys > 10 do diffKeys[#diffKeys] = nil end
+                    local delaySrc = (r.rateLimitSource == "BURST_BINARY_SEARCH_MEASURED") and "server_rate_limit" or "human_playtest_median"
                     briefRemotes[#briefRemotes + 1] = {
                         name = r.name,
                         path = r.remote,
                         method = (sc and sc.method) or ((r.className == "RemoteFunction") and "InvokeServer" or "FireServer"),
                         status = readyByRem[r.remote] or (r.safeToAutocall and "READY_AUTO" or "OBSERVED"),
+                        loopRole = roleByRem[r.remote] or "Support",
                         minDelaySec = r.recommendedMinDelaySec or 0.5,
-                        sampleArgs = sampleArgs or (sc and sc.argsLuau) or {},
+                        delaySource = delaySrc,
+                        sampleArgs = sampleArgsArr,
+                        sampleArgsLuau = sampleArgsLuau,
+                        subCommands = subCmdOut,
                         playerPos = pPos,
-                        requiredAttrs = hasReqAttr and reqAttrs or {},
+                        activeFlags = (r.sampleContext and r.sampleContext.activeFlags) or nil,
+                        heldTool = (r.sampleContext and r.sampleContext.heldTool) or nil,
+                        requiredAttrs = reqAttrs,
+                        observedRanges = (next(obsRanges) ~= nil) and obsRanges or nil,
+                        failureReasons = (#failReasons > 0) and failReasons or nil,
                         pairedRemotes = pairedMap[r.remote] or {},
                         outcomeDiff = diffKeys,
                     }
@@ -9628,19 +9969,19 @@ function AP.exportAll(opts)
 
             local zonesAndAnchors = {}
             local worldCompact = {
-                schema = "RUM_WORLD_ZONES_COMPACT_V1",
+                schema = "RUM_WORLD_ZONES_COMPACT_V2",
                 placeId = AP.PLACE_ID, universeId = AP.UNIVERSE_ID, session = AP.SESSION_ID,
                 zones = {}, prompts = {}, touchPads = {}, targetAnchors = {}, tags = {},
             }
             local wr = WORLD.lastReport
             if type(wr) == "table" then
                 for _, zn in ipairs(wr.detectedZones or {}) do
-                    local row = { name = zn.name, path = "Workspace." .. tostring(zn.name), pos = posArr(zn.pos), attrs = {} }
+                    local row = { name = zn.name, path = "Workspace." .. tostring(zn.name), pos = posArr(zn.pos), attrs = zn.attrs or {} }
                     worldCompact.zones[#worldCompact.zones + 1] = row
                     if #zonesAndAnchors < 60 then zonesAndAnchors[#zonesAndAnchors + 1] = row end
                 end
                 for _, ta in ipairs(wr.targetAnchors or {}) do
-                    local row = { name = ta.name, folder = ta.folder, path = ta.path, pos = posArr(ta.pos), size = posArr(ta.size), attrs = {} }
+                    local row = { name = ta.name, folder = ta.folder, path = ta.path, pos = posArr(ta.pos), size = posArr(ta.size), attrs = ta.attrs or {} }
                     worldCompact.targetAnchors[#worldCompact.targetAnchors + 1] = row
                     if #zonesAndAnchors < 60 then zonesAndAnchors[#zonesAndAnchors + 1] = row end
                 end
@@ -9648,7 +9989,7 @@ function AP.exportAll(opts)
                     worldCompact.prompts[#worldCompact.prompts + 1] = { path = pr.path, actionText = pr.actionText, objectText = pr.objectText, pos = posArr(pr.pos), maxDist = pr.maxDistance }
                 end
                 for _, tp in ipairs(wr.touchPadsAndPortals or {}) do
-                    local row = { name = tp.name, path = tp.path, pos = posArr(tp.pos), size = posArr(tp.size), attrs = {} }
+                    local row = { name = tp.name, path = tp.path, pos = posArr(tp.pos), size = posArr(tp.size), attrs = tp.attrs or {} }
                     worldCompact.touchPads[#worldCompact.touchPads + 1] = row
                     if #zonesAndAnchors < 60 then zonesAndAnchors[#zonesAndAnchors + 1] = row end
                 end
@@ -9665,6 +10006,34 @@ function AP.exportAll(opts)
                 missingPlaytest[#missingPlaytest + 1] = ("%s (%s)"):format(tostring(ms.functionName), tostring(ms.currentReadiness or "missing_sample"))
             end
 
+            local compactCaught = {}
+            for _, ce in ipairs(REC.caughtEvents or {}) do
+                local wRems = {}
+                for _, wr0 in ipairs(ce.remotesWindowPlusMinus2s or {}) do
+                    wRems[#wRems + 1] = {
+                        remote = wr0.remote,
+                        subCommand = wr0.subCommand,
+                        dtSec = wr0.dtSec,
+                        argsLuau = wr0.argsLuau,
+                        playerPos = wr0.playerPos,
+                    }
+                end
+                local gNames = {}
+                for _, gf in ipairs((ce.guiOpen and ce.guiOpen.after) or {}) do
+                    if gf.name then gNames[#gNames + 1] = gf.name end
+                end
+                compactCaught[#compactCaught + 1] = {
+                    t = ce.t,
+                    before = ce.before,
+                    after = ce.after,
+                    delta = ce.delta,
+                    beforePos = ce.character and ce.character.beforePos or nil,
+                    afterPos = ce.character and ce.character.afterPos or nil,
+                    guiOpen = gNames,
+                    remotesWindowPlusMinus2s = wRems,
+                }
+            end
+
             local masterBrief = {
                 meta = {
                     placeId = AP.PLACE_ID,
@@ -9674,6 +10043,7 @@ function AP.exportAll(opts)
                 },
                 remotes = briefRemotes,
                 zonesAndAnchors = zonesAndAnchors,
+                caughtLoopEvidence = compactCaught,
                 missingPlaytest = missingPlaytest,
             }
 
@@ -9681,9 +10051,9 @@ function AP.exportAll(opts)
             local r2 = FS.writeJson("AI/01_WORLD_ZONES_COMPACT.json", worldCompact, { fullPath = aiPathFor("01_WORLD_ZONES_COMPACT.json"), role = "ai_world_compact", noTrack = true, backend = opts.backend })
             local r3 = FS.writeVerified("AI/02_STARTER_TEMPLATE.lua", starterLuau, { fullPath = aiPathFor("02_STARTER_TEMPLATE.lua"), role = "ai_starter_luau", noTrack = true, backend = opts.backend })
             if FS._zipEntries then
-                local bJs = U.jenc(masterBrief); if bJs then FS._zipEntries["AI/00_AI_MASTER_BRIEF.json"] = bJs end
-                local wJs = U.jenc(worldCompact); if wJs then FS._zipEntries["AI/01_WORLD_ZONES_COMPACT.json"] = wJs end
-                FS._zipEntries["AI/02_STARTER_TEMPLATE.lua"] = starterLuau
+                local bJs = U.jenc(masterBrief); if bJs then FS._zipEntries["AI/00_AI_MASTER_BRIEF.json"] = U.redact(bJs) end
+                local wJs = U.jenc(worldCompact); if wJs then FS._zipEntries["AI/01_WORLD_ZONES_COMPACT.json"] = U.redact(wJs) end
+                FS._zipEntries["AI/02_STARTER_TEMPLATE.lua"] = U.redact(starterLuau)
             end
             logMsg("INFO", ("Exported AI/ compact pack: Brief(%.1fKB), World(%.1fKB), Starter(%.1fKB)"):format(
                 (r1.bytes or 0) / 1024, (r2.bytes or 0) / 1024, (r3.bytes or 0) / 1024))
@@ -10635,7 +11005,7 @@ label(dragHandle, "RUM AUTO PRO", UDim2.fromOffset(26, 0), UDim2.fromOffset(112,
 local verPill = mk("TextLabel", dragHandle, {
     Position = UDim2.fromOffset(138, 10), Size = UDim2.fromOffset(92, 18),
     BackgroundColor3 = PAL.bgSurface, Font = Enum.Font.GothamBold, TextSize = 9,
-    TextColor3 = PAL.greenSoft, Text = "V4.0.5 OBSIDIAN", BorderSizePixel = 0,
+    TextColor3 = PAL.greenSoft, Text = "V4.0.7 OBSIDIAN", BorderSizePixel = 0,
 })
 rounded(verPill, 5); border(verPill)
 
@@ -10846,7 +11216,7 @@ pillRound(pill); border(pill)
 local pillScale = mk("UIScale", pill, { Scale = 1 })
 local dot = mk("Frame", pill, { Position = UDim2.fromOffset(9, 11), Size = UDim2.fromOffset(6, 6), BackgroundColor3 = PAL.greenSoft, BorderSizePixel = 0 })
 pillRound(dot)
-local miniLabel = label(pill, "V4.0.5 | 0%", UDim2.fromOffset(20, 0), UDim2.new(1, -24, 1, -2), 10, PAL.text, true)
+local miniLabel = label(pill, "V4.0.7 | 0%", UDim2.fromOffset(20, 0), UDim2.new(1, -24, 1, -2), 10, PAL.text, true)
 miniLabel.TextTruncate = Enum.TextTruncate.AtEnd
 local miniTrack = mk("Frame", pill, { Position = UDim2.new(0, 0, 1, -2), Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = PAL.bgSurfaceHov, BorderSizePixel = 0 })
 local miniFill = mk("Frame", miniTrack, { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = PAL.accentGreen, BorderSizePixel = 0 })
@@ -10964,7 +11334,7 @@ function Hub:SetProgress(pct, title, desc, badge, waiting)
     else
         progFill.BackgroundColor3 = PAL.accentGreen; miniFill.BackgroundColor3 = PAL.accentGreen
         badgeLbl.BackgroundColor3 = PAL.bgSurfaceHov; badgeLbl.TextColor3 = PAL.greenSoft; dot.BackgroundColor3 = PAL.greenSoft
-        miniLabel.Text = string.format("V4.0.5 | %d%%", pct)
+        miniLabel.Text = string.format("V4.0.7 | %d%%", pct)
     end
     local phase = AP.runState.phase
     if AP.runState.state == "RUNNING" and phase ~= "PLAYTEST" then
@@ -11580,9 +11950,9 @@ else
         local pN = (okZ and zc == 1 and 1 or 0) + (okH and 1 or 0) + (okS and 1 or 0)
         AP.lastSelfTestReport = { status = (pN == 3) and "SMOKE_PASS_3_OF_3" or "SMOKE_FAIL", executedAtUtc = U.utc(), total = AP.SELF_TEST_TOTAL, executed = 3, pass = pN, fail = 3 - pN, scope = "BOOT_SMOKE_ONLY", results = {} }
     end)
-    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V4.0.5 Obsidian.")
+    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V4.0.7 Obsidian.")
 end
-logMsg("INFO", ("RUM AutoPro x SCANxGPT V4.0.5 Obsidian ready! UI=%s | Exec=%s | Dir=%s"):format(
+logMsg("INFO", ("RUM AutoPro x SCANxGPT V4.0.7 Obsidian ready! UI=%s | Exec=%s | Dir=%s"):format(
     tostring(AP.UI_CONTAINER_KIND), tostring(AP.executorCaps and AP.executorCaps.executor or "?"), tostring(FS.ensureDir())))
 
 -- V3.9.8 Pre-Teleport auto-flush & Old Spill cleanup (keep latest 2)
