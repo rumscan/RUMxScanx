@@ -1,5 +1,5 @@
 -- =====================================================================
--- RUM AUTO PRO x SCANxGemini V4.0.4 OBSIDIAN UX (Exact Pos/LookDir Fix, First-SubCmd Snapshot Guarantee, World Target Anchors)
+-- RUM AUTO PRO x SCANxGemini V4.0.5 OBSIDIAN UX (Compact AI/ Subfolder Export for 7B/Local Agents + Full Evidence Pack)
 -- Unified master build combining:
 --   * GPT V3.4 Standard Base: UTF-8 multi-byte safeJsonText, persisted UiSettings,
 --     generation-tracked UiTasks lifecycle, clean teardown report, buffer cleanup
@@ -196,7 +196,7 @@ do
 end
 
 local AP = {
-    VERSION = "4.0.4-obsidian-pro",
+    VERSION = "4.0.5-obsidian-pro",
     SELF_TEST_TOTAL = 85,
     PLACE_ID = game.PlaceId,
     UNIVERSE_ID = (function() local ok, v = pcall(function() return game.GameId end); return ok and tonumber(v) or 0 end)(),
@@ -6405,6 +6405,7 @@ function AP.validateExport(opts)
     expectedNorm["31_CORE_QUALITY_AUDIT.json"] = true
     expectedNorm["01b_REMOTES_RAW.jsonl"] = true
     expectedNorm["debug"] = true
+    expectedNorm["AI"] = true
 
     local spyDocReadback, jsonlReadback = nil, nil
     report.totalFiles = #manifest.files
@@ -9552,6 +9553,142 @@ function AP.exportAll(opts)
         validationReport = AP.validateExport({ backend = opts.backend, manifestPath = manRes.file, expectedOutCalls = expectedOutCallsAtFreeze })
         pushFile(FS.writeJson("21_EXPORT_VALIDATION.json", validationReport, { role = "export_validation", backend = opts.backend }))
 
+        -- V4.0.5 Compact AI/ Subfolder Export (lightweight <100KB pack for 7B/Ollama/Agent)
+        pcall(function()
+            local aiDir = (expDir ~= "") and (expDir .. "/AI") or ""
+            if aiDir ~= "" and type(isfolder) == "function" and type(makefolder) == "function" then
+                if not isfolder(aiDir) then makefolder(aiDir) end
+            end
+            local function aiPathFor(fn)
+                if aiDir ~= "" then return aiDir .. "/" .. fn end
+                return AP.SESSION_ID .. "_AI_" .. fn
+            end
+            local function posArr(p)
+                if type(p) == "table" and p.x ~= nil and p.y ~= nil and p.z ~= nil then
+                    return { p.x, p.y, p.z }
+                end
+                return nil
+            end
+
+            -- Map readiness, pairedRemotes (from actionChains) & sampleArgs
+            local readyByRem = {}
+            for _, ra in ipairs((gameplayAnalysis and gameplayAnalysis.remoteGameplayMap) or {}) do
+                if type(ra) == "table" and ra.remote then readyByRem[ra.remote] = ra.readinessForAuto end
+            end
+            local pairedMap = {}
+            local chains = (autoIntelPack and autoIntelPack.timingAndActionChains and autoIntelPack.timingAndActionChains.actionChains) or {}
+            for _, ch in ipairs(chains) do
+                if type(ch) == "table" and ch.from and ch.to then
+                    local tShort = tostring(ch.to):match("([^%.]+)$") or tostring(ch.to)
+                    pairedMap[ch.from] = pairedMap[ch.from] or {}
+                    local dupP = false
+                    for _, ex in ipairs(pairedMap[ch.from]) do if ex == tShort then dupP = true; break end end
+                    if not dupP and #pairedMap[ch.from] < 5 then pairedMap[ch.from][#pairedMap[ch.from] + 1] = tShort end
+                end
+            end
+
+            local briefRemotes = {}
+            for _, r in ipairs(remotesSummary or {}) do
+                if (r.callsOut or 0) > 0 then
+                    local sc = (r.sampleCalls and r.sampleCalls[1]) or nil
+                    local sosRec = SOS.doc and SOS.doc.byRemote and SOS.doc.byRemote[r.remote]
+                    local sampleArgs = (sosRec and sosRec.seeds and sosRec.seeds[1] and sosRec.seeds[1].argsJson) or nil
+                    local pPos = nil
+                    if type(r.exactPositions) == "table" and r.exactPositions[1] and r.exactPositions[1].pos then
+                        pPos = posArr(r.exactPositions[1].pos)
+                    end
+                    local reqAttrs = {}
+                    local hasReqAttr = false
+                    if r.preconditions and type(r.preconditions.numericRules) == "table" then
+                        for _, nr in ipairs(r.preconditions.numericRules) do
+                            if nr.stateKey and nr.successMin ~= nil then
+                                reqAttrs[nr.stateKey] = ">=" .. tostring(nr.successMin)
+                                hasReqAttr = true
+                            end
+                        end
+                    end
+                    local diffKeys = {}
+                    for dk in pairs(r.stateDiffKeys or {}) do diffKeys[#diffKeys + 1] = dk end
+                    table.sort(diffKeys)
+                    while #diffKeys > 10 do diffKeys[#diffKeys] = nil end
+                    briefRemotes[#briefRemotes + 1] = {
+                        name = r.name,
+                        path = r.remote,
+                        method = (sc and sc.method) or ((r.className == "RemoteFunction") and "InvokeServer" or "FireServer"),
+                        status = readyByRem[r.remote] or (r.safeToAutocall and "READY_AUTO" or "OBSERVED"),
+                        minDelaySec = r.recommendedMinDelaySec or 0.5,
+                        sampleArgs = sampleArgs or (sc and sc.argsLuau) or {},
+                        playerPos = pPos,
+                        requiredAttrs = hasReqAttr and reqAttrs or {},
+                        pairedRemotes = pairedMap[r.remote] or {},
+                        outcomeDiff = diffKeys,
+                    }
+                end
+            end
+
+            local zonesAndAnchors = {}
+            local worldCompact = {
+                schema = "RUM_WORLD_ZONES_COMPACT_V1",
+                placeId = AP.PLACE_ID, universeId = AP.UNIVERSE_ID, session = AP.SESSION_ID,
+                zones = {}, prompts = {}, touchPads = {}, targetAnchors = {}, tags = {},
+            }
+            local wr = WORLD.lastReport
+            if type(wr) == "table" then
+                for _, zn in ipairs(wr.detectedZones or {}) do
+                    local row = { name = zn.name, path = "Workspace." .. tostring(zn.name), pos = posArr(zn.pos), attrs = {} }
+                    worldCompact.zones[#worldCompact.zones + 1] = row
+                    if #zonesAndAnchors < 60 then zonesAndAnchors[#zonesAndAnchors + 1] = row end
+                end
+                for _, ta in ipairs(wr.targetAnchors or {}) do
+                    local row = { name = ta.name, folder = ta.folder, path = ta.path, pos = posArr(ta.pos), size = posArr(ta.size), attrs = {} }
+                    worldCompact.targetAnchors[#worldCompact.targetAnchors + 1] = row
+                    if #zonesAndAnchors < 60 then zonesAndAnchors[#zonesAndAnchors + 1] = row end
+                end
+                for _, pr in ipairs(wr.proximityPrompts or {}) do
+                    worldCompact.prompts[#worldCompact.prompts + 1] = { path = pr.path, actionText = pr.actionText, objectText = pr.objectText, pos = posArr(pr.pos), maxDist = pr.maxDistance }
+                end
+                for _, tp in ipairs(wr.touchPadsAndPortals or {}) do
+                    local row = { name = tp.name, path = tp.path, pos = posArr(tp.pos), size = posArr(tp.size), attrs = {} }
+                    worldCompact.touchPads[#worldCompact.touchPads + 1] = row
+                    if #zonesAndAnchors < 60 then zonesAndAnchors[#zonesAndAnchors + 1] = row end
+                end
+                for _, tg in ipairs(wr.collectionTags or {}) do
+                    local s0 = (tg.samples and tg.samples[1]) or nil
+                    local row = { name = tg.tag, tag = tg.tag, count = tg.count, pos = s0 and posArr(s0.pos) or nil, attrs = {} }
+                    worldCompact.tags[#worldCompact.tags + 1] = row
+                    if #zonesAndAnchors < 60 and s0 and s0.pos then zonesAndAnchors[#zonesAndAnchors + 1] = row end
+                end
+            end
+
+            local missingPlaytest = {}
+            for _, ms in ipairs((catchupChecklist and catchupChecklist.missingSamplesToConclude) or {}) do
+                missingPlaytest[#missingPlaytest + 1] = ("%s (%s)"):format(tostring(ms.functionName), tostring(ms.currentReadiness or "missing_sample"))
+            end
+
+            local masterBrief = {
+                meta = {
+                    placeId = AP.PLACE_ID,
+                    universeId = AP.UNIVERSE_ID,
+                    session = AP.SESSION_ID,
+                    safeFloorSec = 0.067,
+                },
+                remotes = briefRemotes,
+                zonesAndAnchors = zonesAndAnchors,
+                missingPlaytest = missingPlaytest,
+            }
+
+            local r1 = FS.writeJson("AI/00_AI_MASTER_BRIEF.json", masterBrief, { fullPath = aiPathFor("00_AI_MASTER_BRIEF.json"), role = "ai_master_brief", noTrack = true, backend = opts.backend })
+            local r2 = FS.writeJson("AI/01_WORLD_ZONES_COMPACT.json", worldCompact, { fullPath = aiPathFor("01_WORLD_ZONES_COMPACT.json"), role = "ai_world_compact", noTrack = true, backend = opts.backend })
+            local r3 = FS.writeVerified("AI/02_STARTER_TEMPLATE.lua", starterLuau, { fullPath = aiPathFor("02_STARTER_TEMPLATE.lua"), role = "ai_starter_luau", noTrack = true, backend = opts.backend })
+            if FS._zipEntries then
+                local bJs = U.jenc(masterBrief); if bJs then FS._zipEntries["AI/00_AI_MASTER_BRIEF.json"] = bJs end
+                local wJs = U.jenc(worldCompact); if wJs then FS._zipEntries["AI/01_WORLD_ZONES_COMPACT.json"] = wJs end
+                FS._zipEntries["AI/02_STARTER_TEMPLATE.lua"] = starterLuau
+            end
+            logMsg("INFO", ("Exported AI/ compact pack: Brief(%.1fKB), World(%.1fKB), Starter(%.1fKB)"):format(
+                (r1.bytes or 0) / 1024, (r2.bytes or 0) / 1024, (r3.bytes or 0) / 1024))
+        end)
+
         -- V3.2 Real PKZIP Store + CRC32 Archive (written in Place folder right beside session folder, 0 SRC_CACHE bloat!)
         if not opts.skipZip and FS._zipEntries and next(FS._zipEntries) ~= nil then
             local okZ, zipBytes, zipCount = pcall(ZIP.build, FS._zipEntries)
@@ -10498,7 +10635,7 @@ label(dragHandle, "RUM AUTO PRO", UDim2.fromOffset(26, 0), UDim2.fromOffset(112,
 local verPill = mk("TextLabel", dragHandle, {
     Position = UDim2.fromOffset(138, 10), Size = UDim2.fromOffset(92, 18),
     BackgroundColor3 = PAL.bgSurface, Font = Enum.Font.GothamBold, TextSize = 9,
-    TextColor3 = PAL.greenSoft, Text = "V4.0.4 OBSIDIAN", BorderSizePixel = 0,
+    TextColor3 = PAL.greenSoft, Text = "V4.0.5 OBSIDIAN", BorderSizePixel = 0,
 })
 rounded(verPill, 5); border(verPill)
 
@@ -10709,7 +10846,7 @@ pillRound(pill); border(pill)
 local pillScale = mk("UIScale", pill, { Scale = 1 })
 local dot = mk("Frame", pill, { Position = UDim2.fromOffset(9, 11), Size = UDim2.fromOffset(6, 6), BackgroundColor3 = PAL.greenSoft, BorderSizePixel = 0 })
 pillRound(dot)
-local miniLabel = label(pill, "V4.0.4 | 0%", UDim2.fromOffset(20, 0), UDim2.new(1, -24, 1, -2), 10, PAL.text, true)
+local miniLabel = label(pill, "V4.0.5 | 0%", UDim2.fromOffset(20, 0), UDim2.new(1, -24, 1, -2), 10, PAL.text, true)
 miniLabel.TextTruncate = Enum.TextTruncate.AtEnd
 local miniTrack = mk("Frame", pill, { Position = UDim2.new(0, 0, 1, -2), Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = PAL.bgSurfaceHov, BorderSizePixel = 0 })
 local miniFill = mk("Frame", miniTrack, { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = PAL.accentGreen, BorderSizePixel = 0 })
@@ -10827,7 +10964,7 @@ function Hub:SetProgress(pct, title, desc, badge, waiting)
     else
         progFill.BackgroundColor3 = PAL.accentGreen; miniFill.BackgroundColor3 = PAL.accentGreen
         badgeLbl.BackgroundColor3 = PAL.bgSurfaceHov; badgeLbl.TextColor3 = PAL.greenSoft; dot.BackgroundColor3 = PAL.greenSoft
-        miniLabel.Text = string.format("V4.0.4 | %d%%", pct)
+        miniLabel.Text = string.format("V4.0.5 | %d%%", pct)
     end
     local phase = AP.runState.phase
     if AP.runState.state == "RUNNING" and phase ~= "PLAYTEST" then
@@ -11443,9 +11580,9 @@ else
         local pN = (okZ and zc == 1 and 1 or 0) + (okH and 1 or 0) + (okS and 1 or 0)
         AP.lastSelfTestReport = { status = (pN == 3) and "SMOKE_PASS_3_OF_3" or "SMOKE_FAIL", executedAtUtc = U.utc(), total = AP.SELF_TEST_TOTAL, executed = 3, pass = pN, fail = 3 - pN, scope = "BOOT_SMOKE_ONLY", results = {} }
     end)
-    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V4.0.4 Obsidian.")
+    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V4.0.5 Obsidian.")
 end
-logMsg("INFO", ("RUM AutoPro x SCANxGPT V4.0.4 Obsidian ready! UI=%s | Exec=%s | Dir=%s"):format(
+logMsg("INFO", ("RUM AutoPro x SCANxGPT V4.0.5 Obsidian ready! UI=%s | Exec=%s | Dir=%s"):format(
     tostring(AP.UI_CONTAINER_KIND), tostring(AP.executorCaps and AP.executorCaps.executor or "?"), tostring(FS.ensureDir())))
 
 -- V3.9.8 Pre-Teleport auto-flush & Old Spill cleanup (keep latest 2)
