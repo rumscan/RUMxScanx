@@ -3194,6 +3194,8 @@ VI['Auto Rest'] = 'Tự nghỉ ngơi'; VI['Pause auto loops 5-10 min after 1 hou
 VI['Teleport cooldown (2s)'] = 'Đang chờ hồi dịch chuyển (2s)'
 VI['Off by default. On = scan UI, state and errors (remote hook stays off)'] = 'Mặc định tắt. Bật = soi UI, trạng thái và lỗi (không tự hook remote)'
 VI['Debug ON: scanning UI, state and errors (remote hook stays OFF)'] = 'Debug BẬT: đang soi UI, trạng thái và lỗi (hook remote vẫn TẮT)'
+VI['Remote Scanner'] = 'Quét Remote'
+VI['Hook __namecall to record FireServer / InvokeServer calls'] = 'Hook __namecall để ghi lại các lệnh FireServer / InvokeServer'
 -- Built-in glossary: works offline, used for game-script text until (or if) online translation answers.
 local GLOSS = {
  farm='nông trại', rewards='phần thưởng', reward='phần thưởng', event='sự kiện', events='sự kiện', config='cấu hình',
@@ -3763,27 +3765,29 @@ local function showDebug(startTab)
   return table.concat(parts, '\n\n')
  end
  local function content() return contentFor(cur) end
- function contentFor(cur)
-  if cur == 'All' then return allText()
-  elseif cur == 'Summary' then return v2('SummaryText')
-  elseif cur == 'Actions' then return v2('ActionsText')
-  elseif cur == 'Remotes' then return v2('RemotesText')
-  elseif cur == 'UI' then return v2('UiText')
-  elseif cur == 'State' then return v2('StateText')
-  elseif cur == 'Conflicts' then return v2('ConflictsText')
-  elseif cur == 'Console' then return v2('ConsoleText')
-  elseif cur == 'Errors' then return dbgErrorsText()
-  elseif cur == 'Features' then return dbgFeaturesText()
-  elseif cur == 'Report' then return makeReport()
+ function contentFor(tabName)
+  if tabName == 'All' then return allText()
+  elseif tabName == 'Summary' then return v2('SummaryText')
+  elseif tabName == 'Actions' then return v2('ActionsText')
+  elseif tabName == 'Remotes' then return v2('RemotesText')
+  elseif tabName == 'UI' then return v2('UiText')
+  elseif tabName == 'State' then return v2('StateText')
+  elseif tabName == 'Conflicts' then return v2('ConflictsText')
+  elseif tabName == 'Console' then return v2('ConsoleText')
+  elseif tabName == 'Errors' then return dbgErrorsText()
+  elseif tabName == 'Features' then return dbgFeaturesText()
+  elseif tabName == 'Report' then return makeReport()
   end
   return selfText or 'Press Run to test this executor and the hub (network, files, clipboard, auto execute...).'
  end
- -- the action button changes with the tab
- local function actionLabel()
+ local function isRemoteOn()
   local d = UI.peekDebug()
+  return d ~= nil and d.remote ~= nil and d.remote.hooked == true and d.remote.enabled == true
+ end
+ local function actionLabel()
   if cur == 'Summary' or cur == 'All' then return 'Export'
   elseif cur == 'Actions' or cur == 'Console' or cur == 'Errors' then return 'Clear'
-  elseif cur == 'Remotes' then return (d and d.remote and d.remote.hooked and d.remote.enabled) and 'Scan: ON' or 'Scan: OFF'
+  elseif cur == 'Remotes' then return isRemoteOn() and 'Scan: ON' or 'Scan: OFF'
   elseif cur == 'UI' then return 'Scan UI'
   elseif cur == 'State' then return 'Snapshot'
   elseif cur == 'Self-test' then return 'Run'
@@ -3801,7 +3805,12 @@ local function showDebug(startTab)
   if actBtn then
    local l = actionLabel()
    actBtn.Visible = l ~= nil
-   if l then actBtn.Text = L(l) end
+   if l then
+    actBtn.Text = L(l)
+    local highlight = (cur == 'Remotes' and isRemoteOn())
+    actBtn.BackgroundColor3 = highlight and C.accentBg or C.card2
+    actBtn.TextColor3 = highlight and C.accent or C.text
+   end
   end
  end
  for i, name in ipairs(names) do
@@ -3829,9 +3838,8 @@ local function showDebug(startTab)
  end, {list = modalHandlers})
  ba.Position = UDim2.new(0, 200, 1, -40)
  actBtn = button(card, 'Run', 110, 28, function()
-  local d = UI.peekDebug()
-  if cur == 'Errors' then dbg.errors = {}
-  elseif cur == 'Self-test' then
+  if cur == 'Errors' then dbg.errors = {}; paint(); return end
+  if cur == 'Self-test' then
    selfText = 'Running...'
    paint()
    dbgSelfTest(function(text)
@@ -3839,18 +3847,32 @@ local function showDebug(startTab)
     if aliveUI and box.Parent and cur == 'Self-test' then paint() end
    end)
    return
-  elseif not d then say('Turn Debug on first (Settings > Debug)', true) return
-  elseif cur == 'Summary' or cur == 'All' then
+  end
+  if cur == 'Remotes' then
+   if not settings.debugOn then
+    local okDbg, errDbg = UI.setDebug(true)
+    if not okDbg then say(tostring(errDbg), true); return end
+   end
+   local d = UI.getDebug()
+   if d and d.Remotes then
+    if isRemoteOn() then
+     d.Remotes.Stop()
+     say('Remote Scanner · OFF')
+    else
+     local ok, err = d.Remotes.Start()
+     if not ok then say(tostring(err), true) else say('Remote Scanner · ON') end
+    end
+   end
+   paint()
+   return
+  end
+  local d = UI.peekDebug()
+  if not d then say('Turn Debug on first (Settings > Debug)', true); return end
+  if cur == 'Summary' or cur == 'All' then
    local ok, msg = d.Export()
    say(ok and ('Saved ' .. tostring(msg)) or ('Export failed: ' .. tostring(msg)), not ok)
   elseif cur == 'Actions' or cur == 'Console' then
    if cur == 'Console' then d.console = {} else d.Clear() end
-  elseif cur == 'Remotes' then
-   if d.remote.hooked and d.remote.enabled then d.Remotes.Stop()
-   else
-    local ok, err = d.Remotes.Start()
-    if not ok then say(tostring(err), true) end
-   end
   elseif cur == 'UI' then d.lastButtons = d.ScanButtons()
   elseif cur == 'State' then d.baseline = d.Snapshot('baseline'); d.StartWatchers()
   end
@@ -4158,6 +4180,30 @@ function pages.Settings()
  end, true)
  section('Debug')
  settingToggle('Debug', 'Off by default. On = scan UI, state and errors (remote hook stays off)', 'debugOn')
+ toggleRow('Remote Scanner', 'Hook __namecall to record FireServer / InvokeServer calls',
+  function()
+   local d = UI.peekDebug()
+   return d ~= nil and d.remote ~= nil and d.remote.hooked == true and d.remote.enabled == true
+  end,
+  function(v)
+   if v then
+    if not settings.debugOn then
+     local okDbg, errDbg = UI.setDebug(true)
+     if not okDbg then say(tostring(errDbg), true); return false end
+    end
+    local d = UI.getDebug()
+    if not d or not d.Remotes then say('Debug V2 unavailable', true); return false end
+    local ok, err = d.Remotes.Start()
+    if not ok then say(tostring(err), true); return false end
+    say('Remote Scanner · ON')
+    return true
+   else
+    local d = UI.peekDebug()
+    if d and d.Remotes then d.Remotes.Stop() end
+    say('Remote Scanner · OFF')
+    return true
+   end
+  end)
  settingToggle('Capture console errors', 'Record script errors from the executor console', 'debugConsole')
  actionRow('Debug data', #dbg.errors .. ' error(s) captured. View and copy what was collected', 'View', function() showDebug() end)
 end
