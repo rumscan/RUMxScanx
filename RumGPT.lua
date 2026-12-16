@@ -2739,7 +2739,7 @@ local SPY = {
     fuzzBusy = false, -- suppresses spy re-logging during active Fuzz/Burst probes
     blockedRemotes = {}, -- [nameOrFullPath] = true -> chan khong cho gui len server
     ignoredRemotes = {}, -- [nameOrFullPath] = true -> cho chay binh thuong nhung bo qua ghi log
-    captureAllCallers = false, -- set true if executor checkcaller() misclassifies game threads
+    captureAllCallers = true, -- enabled by default to also capture remotes fired by external scripts
     stats = {
         outCalls = 0, directCalls = 0, directSkippedDup = 0, inEvents = 0,
         clientInvokes = 0, bindableEvents = 0, returnsCaptured = 0,
