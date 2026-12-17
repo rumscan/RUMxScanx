@@ -1,4 +1,38 @@
+--[[
+================================================================================
+RUM UI TEMPLATE (v2.1) - LƯU Ý TRÁNH TRÙNG CHỨC NĂNG VỚI MAIN UI
+================================================================================
+Main UI đã tích hợp sẵn các tab & tính năng sau -> KHÔNG tạo lại trong script game:
+  1. Tab "Home"     : Đổi ngôn ngữ (EN/VI), danh sách game hỗ trợ.
+  2. Tab "Player"   : WalkSpeed, JumpPower, Infinite Jump, Fly + Fly Speed,
+                      Gravity, Click TP (Ctrl+Click), Teleport to Player,
+                      Reset Character, Noclip.
+  3. Tab "Settings" :
+     - Cấu hình     : Auto Save, Notifications, Delete Saved Data, Reset All.
+     - Hiệu năng    : Anti Lag, Graphics Level, Fullbright, Show FPS/Ping, FPS Cap.
+     - Kết nối      : Anti AFK, Auto Reconnect, Auto Execute, Rejoin, Server Hop
+                      (Random / Smallest), Copy Server ID (PlaceId/JobId).
+     - An toàn      : Safe Mode, Auto Rest, Safe Min Gap, Stop All Features.
+     - Debug        : Debug V2, Remote Scanner, Capture Console Errors, Debug Data.
+
+QUY TẮC ĐĂNG KÝ CHO SCRIPT GAME CON:
+  - Chỉ tạo các tab riêng theo gameplay (vd: "Farm", "Quest", "Shop", "Teleport",
+    "Event", "Misc") — KHÔNG dùng trùng tên Tab "Home", "Player", "Settings".
+  - Không tạo lại nút "Open Debug ALL" (Main UI đã gắn sẵn trong Settings > Debug).
+  - Mọi lệnh gọi Remote / Teleport nên đi qua Safe (Safe.Fire, Safe.FireFast,
+    Safe.Invoke, Safe.InvokeFast, Safe.Teleport, Safe.HumanWait, Safe.CheckRest).
+================================================================================
+]]
+
 local RUM_ENV = (type(getgenv) == "function" and getgenv()) or _G
+local SCRIPT_KEY = "RUM_TEMPLATE_INSTANCE" -- Đổi tên riêng cho từng game script
+
+-- Hủy instance cũ nếu chạy lại script
+if type(RUM_ENV[SCRIPT_KEY]) == "function" then
+    pcall(RUM_ENV[SCRIPT_KEY])
+end
+
+local scriptAlive = true
 local Safe = nil
 local ActiveRUM = nil
 local LoopFlags = {}
@@ -6,8 +40,14 @@ local LoopTokens = {}
 local LoopRunning = {}
 
 local function RUM_findUI()
-    local list = { UI, RUM_ENV.RUMScript_UI, RUM_ENV.UI, RUM_ENV.RUM_UI, _G.UI }
-    for _, u in ipairs(list) do
+    local candidates = {
+        [1] = rawget(_G, "UI"),
+        [2] = RUM_ENV.RUMScript_UI,
+        [3] = RUM_ENV.UI,
+        [4] = RUM_ENV.RUM_UI,
+    }
+    for i = 1, 4 do
+        local u = candidates[i]
         if type(u) == "table" and type(u.AddToggle) == "function" then
             return u
         end
@@ -17,7 +57,7 @@ end
 local function RUM_waitUI(timeout)
     local deadline = os.clock() + (timeout or 10)
     local u = RUM_findUI()
-    while not u and os.clock() < deadline do
+    while scriptAlive and not u and os.clock() < deadline do
         task.wait(0.25)
         u = RUM_findUI()
     end
@@ -33,6 +73,22 @@ local function RUM_reportError(source, err)
     if type(d) == "table" and d.active and type(d.Log) == "function" then
         pcall(d.Log, "ERROR", source, msg, "-")
     end
+end
+
+local function RUM_stopLoop(key)
+    LoopFlags[key] = false
+    LoopTokens[key] = (LoopTokens[key] or 0) + 1
+end
+
+local function RUM_stopAllLoops()
+    for k in pairs(LoopFlags) do
+        RUM_stopLoop(k)
+    end
+end
+
+RUM_ENV[SCRIPT_KEY] = function()
+    scriptAlive = false
+    RUM_stopAllLoops()
 end
 
 local function RUM_startLoop(key, label, fn, delaySec)
@@ -51,7 +107,7 @@ local function RUM_startLoop(key, label, fn, delaySec)
 
     task.spawn(function()
         LoopRunning[key] = true
-        while LoopFlags[key] and LoopTokens[key] == token and (not Safe or Safe.IsAlive()) do
+        while scriptAlive and LoopFlags[key] and LoopTokens[key] == token and (not Safe or Safe.IsAlive()) do
             local ok, err = xpcall(fn, function(e)
                 return tostring(e) .. "\n" .. debug.traceback("", 2)
             end)
@@ -72,12 +128,6 @@ local function RUM_startLoop(key, label, fn, delaySec)
     end)
 end
 
-local function RUM_stopLoop(key)
-    LoopFlags[key] = false
-    LoopTokens[key] = (LoopTokens[key] or 0) + 1
-    LoopRunning[key] = false
-end
-
 local function RUM_registerControls(RUM)
     ActiveRUM = RUM
     Safe = RUM.Safe or RUM_ENV.RUMScript_Safe
@@ -90,12 +140,13 @@ local function RUM_registerControls(RUM)
             if on then
                 RUM_startLoop("feature_1", "<Ten tinh nang 1>", function()
                     local rem = Safe and Safe.FindRemote(game:GetService("ReplicatedStorage"), "<TenRemote>")
-                    if rem then
-                        if Safe.FireFast then
-                            Safe.FireFast(rem, 0.25, "<payload>")
-                        elseif Safe.Fire then
-                            Safe.Fire(rem, "<payload>")
-                        end
+                    if not rem then return end
+                    if rem:IsA("RemoteFunction") then
+                        if Safe.InvokeFast then Safe.InvokeFast(rem, 0.25, "<payload>")
+                        elseif Safe.Invoke then Safe.Invoke(rem, "<payload>") end
+                    else
+                        if Safe.FireFast then Safe.FireFast(rem, 0.25, "<payload>")
+                        elseif Safe.Fire then Safe.Fire(rem, "<payload>") end
                     end
                 end, 0.5)
             else
@@ -116,7 +167,7 @@ local function RUM_registerControls(RUM)
 
     RUM.AddSlider({
         Name = "<Ten gia tri so>",
-        Tab = "<Ten tab, vd: Di chuyen>",
+        Tab = "<Ten tab, vd: Farm>",
         Min = 0, Max = 100, Default = 50,
         Callback = function(v)
             -- Cap nhat gia tri so `v`
@@ -145,8 +196,9 @@ task.spawn(function()
         return
     end
     local current = RUM
-    while true do
+    while scriptAlive do
         task.wait(2)
+        if not scriptAlive then break end
         local u = RUM_findUI()
         if u and u ~= current then
             current = u
