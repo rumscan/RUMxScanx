@@ -1,4 +1,4 @@
--- RUM SCRIPT V9 · minimal UI: small window, text sidebar, EN/VI language switch, supported-games home.
+-- RUM SCRIPT V9 Â· minimal UI: small window, text sidebar, EN/VI language switch, supported-games home.
 -- RUM Script / Design Skills Redesign / Native client UI
 -- Client-local UI. Anti AFK sends a supported input attempt where permitted; Roblox may still disconnect.
 -- RUM SCRIPT V7 - approved image Home, native Player/Settings, integrated Debug
@@ -25,7 +25,7 @@ local CONFIG = {
     --  (a) save this whole script as SCRIPT_FILE inside your executor workspace folder, or
     --  (b) host it and put the raw link in SCRIPT_URL.
     SCRIPT_FILE = "RUMScript.lua",
-    SCRIPT_URL = "https://rumscript.com/RUMScript_Bridge.lua", -- Bridge công khai: dùng để Auto Execute nạp lại sau rejoin
+    SCRIPT_URL = "https://rumscript.com/RUMScript_Bridge.lua", -- Bridge cĂ´ng khai: dĂ¹ng Ä‘á»ƒ Auto Execute náº¡p láº¡i sau rejoin
     RECONNECT_DELAY = 3,     -- seconds to wait after a disconnect before rejoining
     RECONNECT_ATTEMPTS = 5,  -- rejoin tries before giving up
     -- Hieu ung: "Auto" = day du, tu chuyen Lite khi FPS thap | "Full" = luon day du | "Lite" = nhe nhat cho may yeu
@@ -33,8 +33,8 @@ local CONFIG = {
 }
 
 -- ============================================================================
--- ANTI-BAN / SAFE LAYER (Lớp 1, 2, 3 - giảm rủi ro, KHÔNG đảm bảo 100%)
--- Tương thích Delta & các executor phổ biến. Script game con gọi qua UI.Safe.
+-- ANTI-BAN / SAFE LAYER (Lá»›p 1, 2, 3 - giáº£m rá»§i ro, KHĂ”NG Ä‘áº£m báº£o 100%)
+-- TÆ°Æ¡ng thĂ­ch Delta & cĂ¡c executor phá»• biáº¿n. Script game con gá»i qua UI.Safe.
 -- ============================================================================
 repeat task.wait() until game:IsLoaded()
 do
@@ -50,8 +50,8 @@ end
 
 local Safe = {
     alive = true,
-    enabled = true,      -- Bật/tắt từ Settings > Safe Mode
-    autoRest = true,     -- Bật/tắt từ Settings > Auto Rest
+    enabled = true,      -- Báº­t/táº¯t tá»« Settings > Safe Mode
+    autoRest = true,     -- Báº­t/táº¯t tá»« Settings > Auto Rest
     caps = {
         gethui = type(gethui) == "function",
         cloneref = type(cloneref) == "function",
@@ -62,21 +62,21 @@ local Safe = {
     lastTeleport = 0,
     connections = {},
     startTime = os.clock(),
-    minGap = 0.8,        -- Khoảng cách tối thiểu giữa các lần gọi cùng remote (s)
+    minGap = 0.8,        -- Khoáº£ng cĂ¡ch tá»‘i thiá»ƒu giá»¯a cĂ¡c láº§n gá»i cĂ¹ng remote (s)
     tpCooldown = 2.0,    -- Cooldown teleport (s)
-    maxRuntime = 3600,   -- Tự nghỉ sau 60 phút chạy liên tục
+    maxRuntime = 3600,   -- Tá»± nghá»‰ sau 60 phĂºt cháº¡y liĂªn tá»¥c
 }
 do
     local ok, ex = pcall(function() return Safe.caps.identifyexecutor and identifyexecutor() or "unknown" end)
     Safe.executor = (ok and type(ex) == "string" and ex ~= "") and ex or "unknown"
 end
 
--- Lớp 1.2: Tạo tên ngẫu nhiên cho GUI (tránh tên cố định)
+-- Lá»›p 1.2: Táº¡o tĂªn ngáº«u nhiĂªn cho GUI (trĂ¡nh tĂªn cá»‘ Ä‘á»‹nh)
 function Safe.RandomName()
     return tostring(math.random(100000000, 999999999))
 end
 
--- Lớp 1.1: Ẩn GUI khỏi PlayerGui (gethui -> CoreGui -> PlayerGui)
+-- Lá»›p 1.1: áº¨n GUI khá»i PlayerGui (gethui -> CoreGui -> PlayerGui)
 function Safe.GuiParent()
     if Safe.caps.gethui then
         local ok, hui = pcall(gethui)
@@ -88,7 +88,7 @@ function Safe.GuiParent()
     return lp and (lp:FindFirstChildOfClass("PlayerGui") or lp:WaitForChild("PlayerGui", 8)) or nil
 end
 
--- Lớp 3.2: Kiểm tra nhân vật đang ở trạng thái an toàn trước khi gửi remote
+-- Lá»›p 3.2: Kiá»ƒm tra nhĂ¢n váº­t Ä‘ang á»Ÿ tráº¡ng thĂ¡i an toĂ n trÆ°á»›c khi gá»­i remote
 function Safe.IsSafeState()
     local lp = game:GetService("Players").LocalPlayer
     local char = lp and lp.Character
@@ -101,7 +101,7 @@ function Safe.IsSafeState()
     return true
 end
 
--- Lớp 3.3: Tìm Remote an toàn (đệ quy cả thư mục con + hỗ trợ RemoteEvent/RemoteFunction/UnreliableRemoteEvent)
+-- Lá»›p 3.3: TĂ¬m Remote an toĂ n (Ä‘á»‡ quy cáº£ thÆ° má»¥c con + há»— trá»£ RemoteEvent/RemoteFunction/UnreliableRemoteEvent)
 function Safe.FindRemote(parent, name)
     if typeof(parent) ~= "Instance" or type(name) ~= "string" then return nil end
     local remote = parent:FindFirstChild(name, true)
@@ -111,7 +111,7 @@ function Safe.FindRemote(parent, name)
     return nil
 end
 
--- Lớp 2.1 + 3.2 + 3.3: Rate limit remote + kiểm tra state + kiểm tra tồn tại (+ báo Debug khi bị chặn)
+-- Lá»›p 2.1 + 3.2 + 3.3: Rate limit remote + kiá»ƒm tra state + kiá»ƒm tra tá»“n táº¡i (+ bĂ¡o Debug khi bá»‹ cháº·n)
 local function safeDbg(level, detail, remoteObj)
     pcall(function()
         local env = (type(getgenv) == "function" and getgenv()) or _G
@@ -162,14 +162,54 @@ function Safe.FireFast(remote, minGap, ...)
     return safeFireCore(remote, math.max(0.05, tonumber(minGap) or 0.1), ...)
 end
 
--- Lớp 2.2: Delay ngẫu nhiên giống người thật
+local function safeInvokeCore(remote, customMinGap, ...)
+    if typeof(remote) ~= "Instance" or not remote:IsA("RemoteFunction") then
+        safeDbg("WARN", "Blocked: remote is nil or not a RemoteFunction", remote)
+        return false, "invalid_remote"
+    end
+    if Safe.enabled then
+        if not Safe.IsSafeState() then
+            safeDbg("WARN", "Blocked: character not in safe state (dead/falling)", remote)
+            return false, "unsafe_state"
+        end
+        local now = os.clock()
+        local baseGap = tonumber(customMinGap) or Safe.minGap or 0.8
+        local gap = baseGap + (customMinGap and 0 or (math.random() * 0.4))
+        local firstArg = select(1, ...)
+        local t1 = type(firstArg)
+        local key = (t1 == "string" or t1 == "number" or t1 == "boolean")
+            and (tostring(remote:GetFullName()) .. "::" .. tostring(firstArg))
+            or remote
+        if Safe.lastCall[key] and (now - Safe.lastCall[key]) < gap then
+            safeDbg("WARN", string.format("Rate-limited (%.2fs < %.2fs)", now - Safe.lastCall[key], gap), remote)
+            return false, "rate_limited"
+        end
+        Safe.lastCall[key] = now
+    end
+    local ok, res = pcall(remote.InvokeServer, remote, ...)
+    if not ok then
+        safeDbg("ERROR", "InvokeServer error: " .. tostring(res), remote)
+        return false, tostring(res)
+    end
+    return true, res
+end
+
+function Safe.Invoke(remote, ...)
+    return safeInvokeCore(remote, nil, ...)
+end
+
+function Safe.InvokeFast(remote, minGap, ...)
+    return safeInvokeCore(remote, math.max(0.05, tonumber(minGap) or 0.1), ...)
+end
+
+-- Lá»›p 2.2: Delay ngáº«u nhiĂªn giá»‘ng ngÆ°á»i tháº­t
 function Safe.HumanWait(base)
     base = tonumber(base) or 1
     if not Safe.enabled then return task.wait(base) end
     return task.wait(base + math.random() * base * 0.6)
 end
 
--- Lớp 2.3: Teleport có cooldown (tránh dịch chuyển liên tục mỗi frame)
+-- Lá»›p 2.3: Teleport cĂ³ cooldown (trĂ¡nh dá»‹ch chuyá»ƒn liĂªn tá»¥c má»—i frame)
 function Safe.Teleport(targetCFrame)
     if typeof(targetCFrame) ~= "CFrame" then return false, "Invalid CFrame" end
     if Safe.enabled and (os.clock() - Safe.lastTeleport) < Safe.tpCooldown then
@@ -185,7 +225,7 @@ function Safe.Teleport(targetCFrame)
     return true
 end
 
--- Lớp 3.1: Kiểm tra khoảng cách trước khi gửi remote
+-- Lá»›p 3.1: Kiá»ƒm tra khoáº£ng cĂ¡ch trÆ°á»›c khi gá»­i remote
 function Safe.CanReach(targetPart, maxDist)
     local lp = game:GetService("Players").LocalPlayer
     local char = lp and lp.Character
@@ -196,7 +236,7 @@ function Safe.CanReach(targetPart, maxDist)
     return (hrp.Position - targetPart.Position).Magnitude <= (maxDist or 10)
 end
 
--- Lớp 3.1 (tiện ích): Nếu ở xa thì tự dịch chuyển lại gần rồi kiểm tra lại khoảng cách
+-- Lá»›p 3.1 (tiá»‡n Ă­ch): Náº¿u á»Ÿ xa thĂ¬ tá»± dá»‹ch chuyá»ƒn láº¡i gáº§n rá»“i kiá»ƒm tra láº¡i khoáº£ng cĂ¡ch
 function Safe.MoveAndReach(targetPart, maxDist)
     if Safe.CanReach(targetPart, maxDist) then return true end
     if typeof(targetPart) ~= "Instance" or not targetPart:IsA("BasePart") then return false end
@@ -206,12 +246,12 @@ function Safe.MoveAndReach(targetPart, maxDist)
     return Safe.CanReach(targetPart, maxDist)
 end
 
--- Lớp 2.4: Tự nghỉ ngơi 5-10 phút sau mỗi 1 giờ chạy liên tục
+-- Lá»›p 2.4: Tá»± nghá»‰ ngÆ¡i 5-10 phĂºt sau má»—i 1 giá» cháº¡y liĂªn tá»¥c
 function Safe.CheckRest()
     if not Safe.autoRest or not Safe.enabled then return false end
     if os.clock() - Safe.startTime > Safe.maxRuntime then
         local restSec = math.random(300, 600)
-        print(string.format("[RUM Safe] Nghỉ ngơi %ds...", restSec))
+        print(string.format("[RUM Safe] Nghá»‰ ngÆ¡i %ds...", restSec))
         local endAt = os.clock() + restSec
         while Safe.alive and Safe.autoRest and Safe.enabled and os.clock() < endAt do
             task.wait(1)
@@ -222,7 +262,7 @@ function Safe.CheckRest()
     return false
 end
 
--- Quản lý connection của script auto để tự dọn khi đóng UI
+-- Quáº£n lĂ½ connection cá»§a script auto Ä‘á»ƒ tá»± dá»n khi Ä‘Ă³ng UI
 function Safe.Track(conn)
     if conn then Safe.connections[#Safe.connections + 1] = conn end
     return conn
@@ -844,11 +884,11 @@ local function getQueueFn()
     return nil
 end
 local function resumeBody()
-    -- 1) Nạp lại qua Bridge: tự chọn đúng script theo Place ID, dùng key đã lưu, hết hạn thì hỏi lại
+    -- 1) Náº¡p láº¡i qua Bridge: tá»± chá»n Ä‘Ăºng script theo Place ID, dĂ¹ng key Ä‘Ă£ lÆ°u, háº¿t háº¡n thĂ¬ há»i láº¡i
     if CONFIG.SCRIPT_URL ~= "" then
         return "loadstring(game:HttpGet(" .. string.format("%q", CONFIG.SCRIPT_URL) .. "))()"
     end
-    -- 2) Dự phòng: Bridge đã tự báo cách gọi lại script bằng key đang hợp lệ
+    -- 2) Dá»± phĂ²ng: Bridge Ä‘Ă£ tá»± bĂ¡o cĂ¡ch gá»i láº¡i script báº±ng key Ä‘ang há»£p lá»‡
     if type(globalEnv.RUMScript_ResumeCode) == "string" and globalEnv.RUMScript_ResumeCode ~= "" then
         return globalEnv.RUMScript_ResumeCode
     end
@@ -907,7 +947,7 @@ local function startReconnect(reason)
         for attempt = 1, CONFIG.RECONNECT_ATTEMPTS do
             if not alive or not settings.autoReconnect then break end
             reconnect.attempts += 1
-            local sameServer = false -- server cũ thường đã đứt (lỗi 260), vào thẳng server mới
+            local sameServer = false -- server cÅ© thÆ°á»ng Ä‘Ă£ Ä‘á»©t (lá»—i 260), vĂ o tháº³ng server má»›i
             ensureQueued("reconnect")
             local ok, err = pcall(function()
                 if sameServer then
@@ -1104,7 +1144,7 @@ function extras.copyIds()
     local ok = pcall(function() cb(text) end)
     return ok, ok and "Copied PlaceId and JobId" or "Copy failed"
 end
--- mode "small" = server ít người nhất; otherwise a random other server.
+-- mode "small" = server Ă­t ngÆ°á»i nháº¥t; otherwise a random other server.
 function extras.serverHop(mode)
     local url = string.format("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100", game.PlaceId)
     local ok, body = pcall(function() return game:HttpGet(url) end)
@@ -1918,15 +1958,15 @@ bfzB3APfNq7qOTPxQkfFKZt+pzx1g1MVZzOZZGL2YYd/cfTo0cPRMxalaQCHiiw86/QPtbanNZVB456+
 e/l/ARXthAMiS3fAAAAAAElFTkSuQmCC
 ]==]
 -- ============================================================================
--- RUM Script UI · bản tối giản (gọn nhẹ)
--- Một cửa sổ nhỏ: thanh trên + sidebar chữ + danh sách hàng cài đặt.
--- Không còn hiệu ứng neon / lưới / terminal khởi động. Trang Home giữ chibi.
--- API công khai giữ nguyên cho script game:
+-- RUM Script UI Â· báº£n tá»‘i giáº£n (gá»n nháº¹)
+-- Má»™t cá»­a sá»• nhá»: thanh trĂªn + sidebar chá»¯ + danh sĂ¡ch hĂ ng cĂ i Ä‘áº·t.
+-- KhĂ´ng cĂ²n hiá»‡u á»©ng neon / lÆ°á»›i / terminal khá»Ÿi Ä‘á»™ng. Trang Home giá»¯ chibi.
+-- API cĂ´ng khai giá»¯ nguyĂªn cho script game:
 --   UI.AddToggle({ Name=..., Tab='Farm', Default=false, Callback=function(on) end })
 --   UI.AddSlider({ Name=..., Tab='Farm', Min=0, Max=100, Default=50, Callback=function(v) end })
 --   UI.AddDropdown({ Name=..., Tab='Farm', Options={'A','B'}, Default='A', Callback=function(v) end })
 --   UI.AddButton({ Name=..., Tab='Farm', Callback=function() end })
--- Mỗi Tab mới tự sinh một nút trong sidebar. Phím RightShift: ẩn / hiện.
+-- Má»—i Tab má»›i tá»± sinh má»™t nĂºt trong sidebar. PhĂ­m RightShift: áº©n / hiá»‡n.
 -- ============================================================================
 local UI = {}
 UI.Safe = Safe
@@ -1990,7 +2030,7 @@ local D = {
     tab = 'Summary', actions = {}, actionById = {}, stack = {}, actionSeq = 0,
     conflicts = {}, uiLog = {}, watchLog = {}, watchers = {}, workers = {}, providers = {},
     baseline = nil, hitches = 0,
-    remote = {enabled = false, hooked = false, log = {}, rate = {}, limit = 300, total = 0},
+    remote = {enabled = false, hooked = false, log = {}, rate = {}, limit = 300, total = 0, filterOrigin = 'all', ignore = {}, ignoredCount = 0},
 }
 env.RUM_DEBUG = D
 env.RUM_DEBUG_OVERLAY_OPEN = false
@@ -2330,6 +2370,10 @@ function D.Remotes.Start()
             pcall(function()
                 local cls = self.ClassName -- property read: does not disturb the namecall method
                 if cls ~= 'RemoteEvent' and cls ~= 'RemoteFunction' and cls ~= 'UnreliableRemoteEvent' then return end
+                if R.ignore and R.ignore[self.Name] then
+                    R.ignoredCount = (R.ignoredCount or 0) + 1
+                    return
+                end
                 local a = topAction()
                 entry = {t = ts(), clock = now(), remote = pathOf(self), name = self.Name, method = method,
                     origin = (type(checkcaller) == 'function' and checkcaller()) and 'executor' or 'game', args = redact(ser(args)),
@@ -2369,6 +2413,27 @@ function D.Remotes.Start()
     return true
 end
 function D.Remotes.Stop() D.remote.enabled = false; return true end
+function D.Remotes.Clear()
+    D.remote.log, D.remote.rate, D.remote.total, D.remote.ignoredCount = {}, {}, 0, 0
+    touch()
+    return true
+end
+function D.Remotes.SetFilter(origin)
+    if origin == 'game' or origin == 'executor' then D.remote.filterOrigin = origin
+    else D.remote.filterOrigin = 'all' end
+    touch()
+    return D.remote.filterOrigin
+end
+function D.Remotes.Ignore(name, state)
+    if type(name) ~= 'string' or name == '' then return false end
+    D.remote.ignore[name] = (state == false) and nil or true
+    return true
+end
+function D.Remotes.ClearIgnore()
+    table.clear(D.remote.ignore)
+    D.remote.ignoredCount = 0
+    return true
+end
 
 -- ----------------------------------------------------------- watchers / workers --
 function D.Watch(inst, label)
@@ -2603,20 +2668,27 @@ function D.ActionsText()
 end
 function D.RemotesText()
     local R = D.remote
-    local out = {'Remote scanner: ' .. (R.hooked and (R.enabled and 'ON' or 'PAUSED') or 'OFF') .. '   | recorded: ' .. R.total}
+    local filt = R.filterOrigin or 'all'
+    local ignText = (R.ignoredCount and R.ignoredCount > 0) and ('   | ignored: ' .. R.ignoredCount) or ''
+    local out = {'Remote scanner: ' .. (R.hooked and (R.enabled and 'ON' or 'PAUSED') or 'OFF') .. '   | recorded: ' .. R.total .. '   | filter: ' .. filt .. ignText}
     if not R.hooked then out[#out + 1] = 'Press "Remote scan" to start. Uses hookmetamethod; origin=executor means your script fired it, origin=game means the game did (manual play).' end
-    local names, peaks = {}, {}
+    local peaks = {}
     for n, r in pairs(R.rate) do peaks[#peaks + 1] = n .. ' peak ' .. r.peak .. '/s' end
     table.sort(peaks)
     if #peaks > 0 then out[#out + 1] = 'Rates: ' .. table.concat(peaks, ' | ') end
     out[#out + 1] = ''
+    local shown = 0
     for i = #R.log, 1, -1 do
         local e = R.log[i]
-        out[#out + 1] = string.format('[%s] %s %s  origin=%s  action=%s  %s ms', e.t, e.method, e.remote, e.origin, value(e.action), value(e.ms))
-        out[#out + 1] = '    args(' .. e.types .. ') = ' .. e.args
-        if e.response then out[#out + 1] = '    response = ' .. e.response end
-        if e.source then out[#out + 1] = '    caller = ' .. e.source end
+        if filt == 'all' or e.origin == filt then
+            shown = shown + 1
+            out[#out + 1] = string.format('[%s] %s %s  origin=%s  action=%s  %s ms', e.t, e.method, e.remote, e.origin, value(e.action), value(e.ms))
+            out[#out + 1] = '    args(' .. e.types .. ') = ' .. e.args
+            if e.response then out[#out + 1] = '    response = ' .. e.response end
+            if e.source then out[#out + 1] = '    caller = ' .. e.source end
+        end
     end
+    if shown == 0 and R.total > 0 then out[#out + 1] = '(No remotes match filter: ' .. filt .. ')' end
     return table.concat(out, '\n')
 end
 function D.UiText()
@@ -3067,154 +3139,158 @@ local order = 0
 local assets = {logo = '', chibi = ''}
 local renderNav, paintNav
 local VI = {
- ['This executor has no setfpscap'] = 'Executor này không có setfpscap',
- ['No character yet'] = 'Chưa có nhân vật',
- ['That player has no character yet'] = 'Người chơi đó chưa có nhân vật',
- ['Clipboard is not supported by this executor'] = 'Executor không hỗ trợ clipboard',
- ['Copied PlaceId and JobId'] = 'Đã sao chép PlaceId và JobId',
- ['Copy failed'] = 'Sao chép thất bại',
- ['Could not load the server list'] = 'Không tải được danh sách server',
- ['Invalid server list (possibly rate-limited, try again later)'] = 'Danh sách server không hợp lệ (có thể bị giới hạn tần suất, thử lại sau)',
- ['No suitable server found'] = 'Không có server phù hợp',
- ['Joining server '] = 'Đang chuyển tới server ',
- ['ON'] = 'BẬT',
- ['OFF'] = 'TẮT',
- ['Cancel'] = 'Huỷ',
- ['Confirm'] = 'Xác nhận',
- ['Refresh'] = 'Làm mới',
- ['Copy'] = 'Sao chép',
- ['Report copied'] = 'Đã sao chép báo cáo',
- ['Close'] = 'Đóng',
- ['Select player'] = 'Chọn người chơi',
- ['Teleported to '] = 'Đã dịch chuyển tới ',
- ['No other players in this server'] = 'Không có người chơi khác trong server',
- ['Home'] = 'Trang chủ',
- ['Player'] = 'Nhân vật',
- ['Settings'] = 'Cài đặt',
- ['Welcome to'] = 'Chào mừng đến với',
- ['A clean, modern script hub for Roblox.'] = 'Script hub gọn, hiện đại cho Roblox.',
- ['The game may override these values'] = 'Game có thể ghi đè các giá trị này',
- ['Walk speed'] = 'Tốc độ chạy',
- ['Enable speed'] = 'Bật tốc độ',
- ['Speed'] = 'Tốc độ',
- ['Jump'] = 'Nhảy',
- ['Enable jump'] = 'Bật nhảy',
- ['Jump power'] = 'Lực nhảy',
- ['Jump repeatedly in mid-air'] = 'Nhảy liên tục trên không',
- ['PC: Space = up, Ctrl = down'] = 'PC: Space bay lên, Ctrl xuống',
+ ['This executor has no setfpscap'] = 'Executor nĂ y khĂ´ng cĂ³ setfpscap',
+ ['No character yet'] = 'ChÆ°a cĂ³ nhĂ¢n váº­t',
+ ['That player has no character yet'] = 'NgÆ°á»i chÆ¡i Ä‘Ă³ chÆ°a cĂ³ nhĂ¢n váº­t',
+ ['Clipboard is not supported by this executor'] = 'Executor khĂ´ng há»— trá»£ clipboard',
+ ['Copied PlaceId and JobId'] = 'ÄĂ£ sao chĂ©p PlaceId vĂ  JobId',
+ ['Copy failed'] = 'Sao chĂ©p tháº¥t báº¡i',
+ ['Could not load the server list'] = 'KhĂ´ng táº£i Ä‘Æ°á»£c danh sĂ¡ch server',
+ ['Invalid server list (possibly rate-limited, try again later)'] = 'Danh sĂ¡ch server khĂ´ng há»£p lá»‡ (cĂ³ thá»ƒ bá»‹ giá»›i háº¡n táº§n suáº¥t, thá»­ láº¡i sau)',
+ ['No suitable server found'] = 'KhĂ´ng cĂ³ server phĂ¹ há»£p',
+ ['Joining server '] = 'Äang chuyá»ƒn tá»›i server ',
+ ['ON'] = 'Báº¬T',
+ ['OFF'] = 'Táº®T',
+ ['Cancel'] = 'Huá»·',
+ ['Confirm'] = 'XĂ¡c nháº­n',
+ ['Refresh'] = 'LĂ m má»›i',
+ ['Copy'] = 'Sao chĂ©p',
+ ['Report copied'] = 'ÄĂ£ sao chĂ©p bĂ¡o cĂ¡o',
+ ['Close'] = 'ÄĂ³ng',
+ ['Select player'] = 'Chá»n ngÆ°á»i chÆ¡i',
+ ['Teleported to '] = 'ÄĂ£ dá»‹ch chuyá»ƒn tá»›i ',
+ ['No other players in this server'] = 'KhĂ´ng cĂ³ ngÆ°á»i chÆ¡i khĂ¡c trong server',
+ ['Home'] = 'Trang chá»§',
+ ['Player'] = 'NhĂ¢n váº­t',
+ ['Settings'] = 'CĂ i Ä‘áº·t',
+ ['Welcome to'] = 'ChĂ o má»«ng Ä‘áº¿n vá»›i',
+ ['A clean, modern script hub for Roblox.'] = 'Script hub gá»n, hiá»‡n Ä‘áº¡i cho Roblox.',
+ ['The game may override these values'] = 'Game cĂ³ thá»ƒ ghi Ä‘Ă¨ cĂ¡c giĂ¡ trá»‹ nĂ y',
+ ['Walk speed'] = 'Tá»‘c Ä‘á»™ cháº¡y',
+ ['Enable speed'] = 'Báº­t tá»‘c Ä‘á»™',
+ ['Speed'] = 'Tá»‘c Ä‘á»™',
+ ['Jump'] = 'Nháº£y',
+ ['Enable jump'] = 'Báº­t nháº£y',
+ ['Jump power'] = 'Lá»±c nháº£y',
+ ['Jump repeatedly in mid-air'] = 'Nháº£y liĂªn tá»¥c trĂªn khĂ´ng',
+ ['PC: Space = up, Ctrl = down'] = 'PC: Space bay lĂªn, Ctrl xuá»‘ng',
  ['Flight'] = 'Bay',
- ['Fly speed'] = 'Tốc độ bay',
- ['Gravity'] = 'Trọng lực',
- ['Gravity (default 196)'] = 'Gravity (mặc định 196)',
- ['Teleport'] = 'Dịch chuyển',
- ['Hold Ctrl and click (PC only)'] = 'Giữ Ctrl + bấm chuột (chỉ PC)',
- ['Teleport to player'] = 'Tới người chơi',
- ['Pick someone in this server'] = 'Chọn một người trong server',
- ['Select'] = 'Chọn',
- ['Reset character'] = 'Reset nhân vật',
- ['Kill and respawn your character'] = 'Cho nhân vật chết và hồi sinh',
- ['Character reset'] = 'Đã reset nhân vật',
- ['Other'] = 'Khác',
- ['Walk through objects (game-dependent)'] = 'Đi xuyên vật thể (tuỳ game)',
- ['Performance, connection and configuration'] = 'Hiệu năng, kết nối và cấu hình',
- ['Performance'] = 'Hiệu năng',
- ['Reduce visual effects'] = 'Giảm bớt hiệu ứng hình ảnh',
- ['Graphics level (High = unchanged, Low = strongest)'] = 'Mức đồ hoạ (High = giữ nguyên, Low = giảm mạnh)',
- ['Bright map, no fog'] = 'Sáng toàn map, bỏ sương mù',
- ['Show FPS and Ping'] = 'Hiện FPS và Ping',
- ['Shown at the top right of the screen'] = 'Hiện ở góc trên bên phải màn hình',
- ['FPS cap'] = 'Giới hạn FPS',
- ['Connection'] = 'Kết nối',
- ['Prevents idle kick (error 278)'] = 'Chống kick do đứng yên (lỗi 278)',
- ['Rejoin automatically after a disconnect'] = 'Tự vào lại khi bị mất kết nối',
- ['Re-run the script after teleport'] = 'Tự chạy lại script sau khi teleport',
- ['Rejoin game'] = 'Vào lại game',
- ['Teleport back to this place'] = 'Teleport lại chính map này',
- ['Rejoin game?'] = 'Vào lại game?',
- ['Try to teleport back to the current place.'] = 'Thử teleport về lại map hiện tại.',
- ['Teleport requested'] = 'Đã gửi yêu cầu teleport',
- ['Rejoin failed: '] = 'Rejoin lỗi: ',
- ['Other server'] = 'Server khác',
- ['Switch to a random server'] = 'Chuyển sang một server ngẫu nhiên',
- ['Switch server?'] = 'Chuyển server?',
- ['Leave this server and join another server of this game.'] = 'Rời server hiện tại và vào một server khác của game này.',
- ['Looking for a server…'] = 'Đang tìm server…',
+ ['Fly speed'] = 'Tá»‘c Ä‘á»™ bay',
+ ['Gravity'] = 'Trá»ng lá»±c',
+ ['Gravity (default 196)'] = 'Gravity (máº·c Ä‘á»‹nh 196)',
+ ['Teleport'] = 'Dá»‹ch chuyá»ƒn',
+ ['Hold Ctrl and click (PC only)'] = 'Giá»¯ Ctrl + báº¥m chuá»™t (chá»‰ PC)',
+ ['Teleport to player'] = 'Tá»›i ngÆ°á»i chÆ¡i',
+ ['Pick someone in this server'] = 'Chá»n má»™t ngÆ°á»i trong server',
+ ['Select'] = 'Chá»n',
+ ['Reset character'] = 'Reset nhĂ¢n váº­t',
+ ['Kill and respawn your character'] = 'Cho nhĂ¢n váº­t cháº¿t vĂ  há»“i sinh',
+ ['Character reset'] = 'ÄĂ£ reset nhĂ¢n váº­t',
+ ['Other'] = 'KhĂ¡c',
+ ['Walk through objects (game-dependent)'] = 'Äi xuyĂªn váº­t thá»ƒ (tuá»³ game)',
+ ['Performance, connection and configuration'] = 'Hiá»‡u nÄƒng, káº¿t ná»‘i vĂ  cáº¥u hĂ¬nh',
+ ['Performance'] = 'Hiá»‡u nÄƒng',
+ ['Reduce visual effects'] = 'Giáº£m bá»›t hiá»‡u á»©ng hĂ¬nh áº£nh',
+ ['Graphics level (High = unchanged, Low = strongest)'] = 'Má»©c Ä‘á»“ hoáº¡ (High = giá»¯ nguyĂªn, Low = giáº£m máº¡nh)',
+ ['Bright map, no fog'] = 'SĂ¡ng toĂ n map, bá» sÆ°Æ¡ng mĂ¹',
+ ['Show FPS and Ping'] = 'Hiá»‡n FPS vĂ  Ping',
+ ['Shown at the top right of the screen'] = 'Hiá»‡n á»Ÿ gĂ³c trĂªn bĂªn pháº£i mĂ n hĂ¬nh',
+ ['FPS cap'] = 'Giá»›i háº¡n FPS',
+ ['Connection'] = 'Káº¿t ná»‘i',
+ ['Prevents idle kick (error 278)'] = 'Chá»‘ng kick do Ä‘á»©ng yĂªn (lá»—i 278)',
+ ['Rejoin automatically after a disconnect'] = 'Tá»± vĂ o láº¡i khi bá»‹ máº¥t káº¿t ná»‘i',
+ ['Re-run the script after teleport'] = 'Tá»± cháº¡y láº¡i script sau khi teleport',
+ ['Rejoin game'] = 'VĂ o láº¡i game',
+ ['Teleport back to this place'] = 'Teleport láº¡i chĂ­nh map nĂ y',
+ ['Rejoin game?'] = 'VĂ o láº¡i game?',
+ ['Try to teleport back to the current place.'] = 'Thá»­ teleport vá» láº¡i map hiá»‡n táº¡i.',
+ ['Teleport requested'] = 'ÄĂ£ gá»­i yĂªu cáº§u teleport',
+ ['Rejoin failed: '] = 'Rejoin lá»—i: ',
+ ['Other server'] = 'Server khĂ¡c',
+ ['Switch to a random server'] = 'Chuyá»ƒn sang má»™t server ngáº«u nhiĂªn',
+ ['Switch server?'] = 'Chuyá»ƒn server?',
+ ['Leave this server and join another server of this game.'] = 'Rá»i server hiá»‡n táº¡i vĂ  vĂ o má»™t server khĂ¡c cá»§a game nĂ y.',
+ ['Looking for a serverâ€¦'] = 'Äang tĂ¬m serverâ€¦',
  ['Done'] = 'Xong',
- ['Failed'] = 'Thất bại',
- ['Switch'] = 'Chuyển',
- ['Smallest server'] = 'Server ít người',
- ['Join the emptiest server'] = 'Vào server có ít người nhất',
- ['Leave this server and join the emptiest one with room.'] = 'Rời server hiện tại và vào server ít người nhất còn chỗ.',
- ['Copy server ID'] = 'Sao chép ID server',
- ['PlaceId and JobId to clipboard'] = 'PlaceId và JobId vào clipboard',
- ['Configuration'] = 'Cấu hình',
- ['Save settings to a file'] = 'Lưu cài đặt vào file',
- ['Notifications'] = 'Thông báo',
- ['Show small messages at the bottom of the window'] = 'Hiện thông báo nhỏ ở cuối cửa sổ',
- ['Delete saved data'] = 'Xoá dữ liệu đã lưu',
- ['Delete the settings file, keep this session'] = 'Xoá file cài đặt, giữ phiên hiện tại',
- ['Delete'] = 'Xoá',
- ['Delete saved settings?'] = 'Xoá cài đặt đã lưu?',
- ['Delete the settings file in the executor. This session is unchanged.'] = 'Xoá file cài đặt trong executor. Phiên hiện tại không đổi.',
- ['This executor cannot delete files'] = 'Executor không hỗ trợ xoá file',
- ['Saved settings deleted'] = 'Đã xoá cài đặt đã lưu',
- ['Delete failed: '] = 'Xoá thất bại: ',
- ['Reset all'] = 'Đặt lại tất cả',
- ['Restore every option to default'] = 'Đưa mọi tuỳ chọn về mặc định',
- ['Reset all?'] = 'Đặt lại tất cả?',
- ['Restore all RUM Script settings to default.'] = 'Khôi phục toàn bộ cài đặt RUM Script về mặc định.',
- ['Settings reset'] = 'Đã đặt lại cài đặt',
- ['Features of the running game'] = 'Tính năng của game đang chạy',
- ['Run'] = 'Chạy',
- ['No features yet'] = 'Chưa có tính năng nào',
- ['They appear when a game script registers them via UI.AddToggle / AddSlider / AddDropdown / AddButton.'] = 'Sẽ hiện khi script game đăng ký qua UI.AddToggle / AddSlider / AddDropdown / AddButton.',
- ['Features'] = 'Tính năng',
- ['Close RUM Script?'] = 'Đóng RUM Script?',
- ['Turns off the UI and running features. Run the script again to reopen.'] = 'Tắt giao diện và các chức năng đang chạy. Chạy lại script để mở lại.',
+ ['Failed'] = 'Tháº¥t báº¡i',
+ ['Switch'] = 'Chuyá»ƒn',
+ ['Smallest server'] = 'Server Ă­t ngÆ°á»i',
+ ['Join the emptiest server'] = 'VĂ o server cĂ³ Ă­t ngÆ°á»i nháº¥t',
+ ['Leave this server and join the emptiest one with room.'] = 'Rá»i server hiá»‡n táº¡i vĂ  vĂ o server Ă­t ngÆ°á»i nháº¥t cĂ²n chá»—.',
+ ['Copy server ID'] = 'Sao chĂ©p ID server',
+ ['PlaceId and JobId to clipboard'] = 'PlaceId vĂ  JobId vĂ o clipboard',
+ ['Configuration'] = 'Cáº¥u hĂ¬nh',
+ ['Save settings to a file'] = 'LÆ°u cĂ i Ä‘áº·t vĂ o file',
+ ['Notifications'] = 'ThĂ´ng bĂ¡o',
+ ['Show small messages at the bottom of the window'] = 'Hiá»‡n thĂ´ng bĂ¡o nhá» á»Ÿ cuá»‘i cá»­a sá»•',
+ ['Delete saved data'] = 'XoĂ¡ dá»¯ liá»‡u Ä‘Ă£ lÆ°u',
+ ['Delete the settings file, keep this session'] = 'XoĂ¡ file cĂ i Ä‘áº·t, giá»¯ phiĂªn hiá»‡n táº¡i',
+ ['Delete'] = 'XoĂ¡',
+ ['Delete saved settings?'] = 'XoĂ¡ cĂ i Ä‘áº·t Ä‘Ă£ lÆ°u?',
+ ['Delete the settings file in the executor. This session is unchanged.'] = 'XoĂ¡ file cĂ i Ä‘áº·t trong executor. PhiĂªn hiá»‡n táº¡i khĂ´ng Ä‘á»•i.',
+ ['This executor cannot delete files'] = 'Executor khĂ´ng há»— trá»£ xoĂ¡ file',
+ ['Saved settings deleted'] = 'ÄĂ£ xoĂ¡ cĂ i Ä‘áº·t Ä‘Ă£ lÆ°u',
+ ['Delete failed: '] = 'XoĂ¡ tháº¥t báº¡i: ',
+ ['Reset all'] = 'Äáº·t láº¡i táº¥t cáº£',
+ ['Restore every option to default'] = 'ÄÆ°a má»i tuá»³ chá»n vá» máº·c Ä‘á»‹nh',
+ ['Reset all?'] = 'Äáº·t láº¡i táº¥t cáº£?',
+ ['Restore all RUM Script settings to default.'] = 'KhĂ´i phá»¥c toĂ n bá»™ cĂ i Ä‘áº·t RUM Script vá» máº·c Ä‘á»‹nh.',
+ ['Settings reset'] = 'ÄĂ£ Ä‘áº·t láº¡i cĂ i Ä‘áº·t',
+ ['Features of the running game'] = 'TĂ­nh nÄƒng cá»§a game Ä‘ang cháº¡y',
+ ['Run'] = 'Cháº¡y',
+ ['No features yet'] = 'ChÆ°a cĂ³ tĂ­nh nÄƒng nĂ o',
+ ['They appear when a game script registers them via UI.AddToggle / AddSlider / AddDropdown / AddButton.'] = 'Sáº½ hiá»‡n khi script game Ä‘Äƒng kĂ½ qua UI.AddToggle / AddSlider / AddDropdown / AddButton.',
+ ['Features'] = 'TĂ­nh nÄƒng',
+ ['Close RUM Script?'] = 'ÄĂ³ng RUM Script?',
+ ['Turns off the UI and running features. Run the script again to reopen.'] = 'Táº¯t giao diá»‡n vĂ  cĂ¡c chá»©c nÄƒng Ä‘ang cháº¡y. Cháº¡y láº¡i script Ä‘á»ƒ má»Ÿ láº¡i.',
 }
 local VI_PREFIX = {
- {'Teleported to ', 'Đã dịch chuyển tới '}, {'Joining server ', 'Đang chuyển tới server '},
- {'Rejoin failed: ', 'Rejoin lỗi: '}, {'Delete failed: ', 'Xoá thất bại: '},
+ {'Teleported to ', 'ÄĂ£ dá»‹ch chuyá»ƒn tá»›i '}, {'Joining server ', 'Äang chuyá»ƒn tá»›i server '},
+ {'Rejoin failed: ', 'Rejoin lá»—i: '}, {'Delete failed: ', 'XoĂ¡ tháº¥t báº¡i: '},
 }
-VI['Current game'] = 'Game hiện tại'; VI['Supported'] = 'Được hỗ trợ'; VI['This game is not supported yet'] = 'Game này chưa được hỗ trợ'
-VI['Loading…'] = 'Đang tải…'; VI['No games listed yet'] = 'Chưa có game nào'; VI['You are here'] = 'Bạn đang ở đây'
-VI['Player'] = 'Nhân vật'; VI['Home'] = 'Trang chủ'; VI['Settings'] = 'Cài đặt'
-VI['Loading interface…'] = 'Đang tải giao diện…'; VI['Loading features…'] = 'Đang tải chức năng…'; VI['Ready'] = 'Sẵn sàng'
-VI['Debug'] = 'Gỡ lỗi'; VI['Game script error'] = 'Lỗi script game'; VI['The game script failed to run'] = 'Script game chạy bị lỗi'; VI['Off by default. On = scan remotes, UI, state and errors'] = 'Mặc định tắt. Bật = quét remote, UI, trạng thái và lỗi'; VI['Debug data'] = 'Dữ liệu debug'; VI['View'] = 'Xem'; VI['Copy all'] = 'Copy tất cả'; VI['Summary'] = 'Tổng quan'; VI['Actions'] = 'Hành động'; VI['Remotes'] = 'Remote'; VI['State'] = 'Trạng thái'; VI['Conflicts'] = 'Xung đột'; VI['Console'] = 'Console'; VI['Export'] = 'Xuất file'; VI['Scan UI'] = 'Quét UI'; VI['Snapshot'] = 'Chụp trạng thái'; VI['Scan: ON'] = 'Quét: BẬT'; VI['Scan: OFF'] = 'Quét: TẮT'; VI['Open Debug ALL'] = 'Mở Debug ALL'; VI['Actions, remotes, UI inspector, state, self-test (F8)'] = 'Hành động, remote, soi UI, trạng thái, tự kiểm tra (F8)'
-VI['Toggle'] = 'Bật/tắt'; VI['Script options'] = 'Tuỳ chọn script'; VI['Game'] = 'Game'; VI['Capture console errors'] = 'Ghi lỗi từ console'
-VI['Record script errors from the executor console'] = 'Ghi lại lỗi script in ra console của executor'
-VI['Debug window'] = 'Cửa sổ gỡ lỗi'; VI['Open'] = 'Mở'; VI['Copy debug report'] = 'Sao chép báo cáo lỗi'
-VI['Send this to the developer to find the problem'] = 'Gửi cho người làm script để tìm lỗi'
-VI['Report'] = 'Báo cáo'; VI['All'] = 'Tất cả'; VI['Errors'] = 'Lỗi'; VI['Features'] = 'Tính năng'; VI['Self-test'] = 'Tự kiểm tra'
-VI['Clear'] = 'Xoá'; VI['Run'] = 'Chạy'; VI['Refresh'] = 'Làm mới'; VI['Report copied'] = 'Đã sao chép báo cáo'; VI['Copied'] = 'Đã sao chép'
-VI['Language'] = 'Ngôn ngữ'; VI['Interface language'] = 'Ngôn ngữ giao diện'
-VI['Safety'] = 'An toàn'; VI['Safe Mode'] = 'Chế độ an toàn'
-VI['Rate limit remotes, human delay, 2s TP cooldown & safe state checks'] = 'Giới hạn tần suất remote, delay ngẫu nhiên, cooldown TP 2s & kiểm tra trạng thái'
-VI['Auto Rest'] = 'Tự nghỉ ngơi'; VI['Pause auto loops 5-10 min after 1 hour (via UI.Safe.CheckRest)'] = 'Tự nghỉ 5-10 phút sau 1 giờ chạy auto (qua UI.Safe.CheckRest)'
-VI['Teleport cooldown (2s)'] = 'Đang chờ hồi dịch chuyển (2s)'
-VI['Off by default. On = scan UI, state and errors (remote hook stays off)'] = 'Mặc định tắt. Bật = soi UI, trạng thái và lỗi (không tự hook remote)'
-VI['Debug ON: scanning UI, state and errors (remote hook stays OFF)'] = 'Debug BẬT: đang soi UI, trạng thái và lỗi (hook remote vẫn TẮT)'
-VI['Remote Scanner'] = 'Quét Remote'
-VI['Hook __namecall to record FireServer / InvokeServer calls'] = 'Hook __namecall để ghi lại các lệnh FireServer / InvokeServer'
+VI['Current game'] = 'Game hiá»‡n táº¡i'; VI['Supported'] = 'ÄÆ°á»£c há»— trá»£'; VI['This game is not supported yet'] = 'Game nĂ y chÆ°a Ä‘Æ°á»£c há»— trá»£'
+VI['Loadingâ€¦'] = 'Äang táº£iâ€¦'; VI['No games listed yet'] = 'ChÆ°a cĂ³ game nĂ o'; VI['You are here'] = 'Báº¡n Ä‘ang á»Ÿ Ä‘Ă¢y'
+VI['Player'] = 'NhĂ¢n váº­t'; VI['Home'] = 'Trang chá»§'; VI['Settings'] = 'CĂ i Ä‘áº·t'
+VI['Loading interfaceâ€¦'] = 'Äang táº£i giao diá»‡nâ€¦'; VI['Loading featuresâ€¦'] = 'Äang táº£i chá»©c nÄƒngâ€¦'; VI['Ready'] = 'Sáºµn sĂ ng'
+VI['Debug'] = 'Gá»¡ lá»—i'; VI['Game script error'] = 'Lá»—i script game'; VI['The game script failed to run'] = 'Script game cháº¡y bá»‹ lá»—i'; VI['Off by default. On = scan remotes, UI, state and errors'] = 'Máº·c Ä‘á»‹nh táº¯t. Báº­t = quĂ©t remote, UI, tráº¡ng thĂ¡i vĂ  lá»—i'; VI['Debug data'] = 'Dá»¯ liá»‡u debug'; VI['View'] = 'Xem'; VI['Copy all'] = 'Copy táº¥t cáº£'; VI['Summary'] = 'Tá»•ng quan'; VI['Actions'] = 'HĂ nh Ä‘á»™ng'; VI['Remotes'] = 'Remote'; VI['State'] = 'Tráº¡ng thĂ¡i'; VI['Conflicts'] = 'Xung Ä‘á»™t'; VI['Console'] = 'Console'; VI['Export'] = 'Xuáº¥t file'; VI['Scan UI'] = 'QuĂ©t UI'; VI['Snapshot'] = 'Chá»¥p tráº¡ng thĂ¡i'; VI['Scan: ON'] = 'QuĂ©t: Báº¬T'; VI['Scan: OFF'] = 'QuĂ©t: Táº®T'; VI['Open Debug ALL'] = 'Má»Ÿ Debug ALL'; VI['Actions, remotes, UI inspector, state, self-test (F8)'] = 'HĂ nh Ä‘á»™ng, remote, soi UI, tráº¡ng thĂ¡i, tá»± kiá»ƒm tra (F8)'
+VI['Toggle'] = 'Báº­t/táº¯t'; VI['Script options'] = 'Tuá»³ chá»n script'; VI['Game'] = 'Game'; VI['Capture console errors'] = 'Ghi lá»—i tá»« console'
+VI['Record script errors from the executor console'] = 'Ghi láº¡i lá»—i script in ra console cá»§a executor'
+VI['Debug window'] = 'Cá»­a sá»• gá»¡ lá»—i'; VI['Open'] = 'Má»Ÿ'; VI['Copy debug report'] = 'Sao chĂ©p bĂ¡o cĂ¡o lá»—i'
+VI['Send this to the developer to find the problem'] = 'Gá»­i cho ngÆ°á»i lĂ m script Ä‘á»ƒ tĂ¬m lá»—i'
+VI['Report'] = 'BĂ¡o cĂ¡o'; VI['All'] = 'Táº¥t cáº£'; VI['Errors'] = 'Lá»—i'; VI['Features'] = 'TĂ­nh nÄƒng'; VI['Self-test'] = 'Tá»± kiá»ƒm tra'
+VI['Clear'] = 'XoĂ¡'; VI['Run'] = 'Cháº¡y'; VI['Refresh'] = 'LĂ m má»›i'; VI['Report copied'] = 'ÄĂ£ sao chĂ©p bĂ¡o cĂ¡o'; VI['Copied'] = 'ÄĂ£ sao chĂ©p'
+VI['Language'] = 'NgĂ´n ngá»¯'; VI['Interface language'] = 'NgĂ´n ngá»¯ giao diá»‡n'
+VI['Safety'] = 'An toĂ n'; VI['Safe Mode'] = 'Cháº¿ Ä‘á»™ an toĂ n'
+VI['Rate limit remotes, human delay, 2s TP cooldown & safe state checks'] = 'Giá»›i háº¡n táº§n suáº¥t remote, delay ngáº«u nhiĂªn, cooldown TP 2s & kiá»ƒm tra tráº¡ng thĂ¡i'
+VI['Auto Rest'] = 'Tá»± nghá»‰ ngÆ¡i'; VI['Pause auto loops 5-10 min after 1 hour (via UI.Safe.CheckRest)'] = 'Tá»± nghá»‰ 5-10 phĂºt sau 1 giá» cháº¡y auto (qua UI.Safe.CheckRest)'
+VI['Teleport cooldown (2s)'] = 'Äang chá» há»“i dá»‹ch chuyá»ƒn (2s)'
+VI['Off by default. On = scan UI, state and errors (remote hook stays off)'] = 'Máº·c Ä‘á»‹nh táº¯t. Báº­t = soi UI, tráº¡ng thĂ¡i vĂ  lá»—i (khĂ´ng tá»± hook remote)'
+VI['Debug ON: scanning UI, state and errors (remote hook stays OFF)'] = 'Debug Báº¬T: Ä‘ang soi UI, tráº¡ng thĂ¡i vĂ  lá»—i (hook remote váº«n Táº®T)'
+VI['Remote Scanner'] = 'QuĂ©t Remote'
+VI['Hook __namecall to record FireServer / InvokeServer calls'] = 'Hook __namecall Ä‘á»ƒ ghi láº¡i cĂ¡c lá»‡nh FireServer / InvokeServer'
+VI['Filter: All'] = 'Lá»c: Táº¥t cáº£'
+VI['Filter: Game'] = 'Lá»c: Game'
+VI['Filter: Exec'] = 'Lá»c: Script'
+
 -- Built-in glossary: works offline, used for game-script text until (or if) online translation answers.
 local GLOSS = {
- farm='nông trại', rewards='phần thưởng', reward='phần thưởng', event='sự kiện', events='sự kiện', config='cấu hình',
- auto='tự động', collect='thu thập', claim='nhận', open='mở', buy='mua', sell='bán', upgrade='nâng cấp',
- start='bắt đầu', stop='dừng', enable='bật', disable='tắt', speed='tốc độ', delay='độ trễ', range='phạm vi',
- target='mục tiêu', select='chọn', all='tất cả', none='không', daily='hằng ngày', weekly='hằng tuần',
- quest='nhiệm vụ', quests='nhiệm vụ', boss='trùm', mob='quái', mobs='quái', enemy='kẻ địch', enemies='kẻ địch',
- egg='trứng', eggs='trứng', pet='thú cưng', pets='thú cưng', ant='kiến', ants='kiến', arrow='mũi tên', arrows='mũi tên',
- animal='động vật', animals='động vật', shoot='bắn', attack='tấn công', heal='hồi máu', health='máu', damage='sát thương',
- level='cấp độ', coins='xu', coin='xu', gems='đá quý', gem='đá quý', cash='tiền', money='tiền', gold='vàng',
- item='vật phẩm', items='vật phẩm', inventory='túi đồ', shop='cửa hàng', store='cửa hàng', chest='rương', chests='rương',
- teleport='dịch chuyển', tp='dịch chuyển', walk='đi bộ', jump='nhảy', fly='bay', noclip='xuyên tường',
- esp='ESP', aim='ngắm', aimbot='tự ngắm', kill='giết', farming='cày', safe='an toàn', mode='chế độ', type='loại',
- time='thời gian', wave='đợt', waves='đợt', world='thế giới', map='bản đồ', island='đảo', hatch='nở', spin='quay',
- redeem='đổi mã', code='mã', codes='mã', skip='bỏ qua', fast='nhanh', slow='chậm', max='tối đa', min='tối thiểu',
- on='bật', off='tắt', status='trạng thái', webhook='webhook', notify='thông báo', reset='đặt lại', save='lưu', load='tải',
+ farm='nĂ´ng tráº¡i', rewards='pháº§n thÆ°á»Ÿng', reward='pháº§n thÆ°á»Ÿng', event='sá»± kiá»‡n', events='sá»± kiá»‡n', config='cáº¥u hĂ¬nh',
+ auto='tá»± Ä‘á»™ng', collect='thu tháº­p', claim='nháº­n', open='má»Ÿ', buy='mua', sell='bĂ¡n', upgrade='nĂ¢ng cáº¥p',
+ start='báº¯t Ä‘áº§u', stop='dá»«ng', enable='báº­t', disable='táº¯t', speed='tá»‘c Ä‘á»™', delay='Ä‘á»™ trá»…', range='pháº¡m vi',
+ target='má»¥c tiĂªu', select='chá»n', all='táº¥t cáº£', none='khĂ´ng', daily='háº±ng ngĂ y', weekly='háº±ng tuáº§n',
+ quest='nhiá»‡m vá»¥', quests='nhiá»‡m vá»¥', boss='trĂ¹m', mob='quĂ¡i', mobs='quĂ¡i', enemy='káº» Ä‘á»‹ch', enemies='káº» Ä‘á»‹ch',
+ egg='trá»©ng', eggs='trá»©ng', pet='thĂº cÆ°ng', pets='thĂº cÆ°ng', ant='kiáº¿n', ants='kiáº¿n', arrow='mÅ©i tĂªn', arrows='mÅ©i tĂªn',
+ animal='Ä‘á»™ng váº­t', animals='Ä‘á»™ng váº­t', shoot='báº¯n', attack='táº¥n cĂ´ng', heal='há»“i mĂ¡u', health='mĂ¡u', damage='sĂ¡t thÆ°Æ¡ng',
+ level='cáº¥p Ä‘á»™', coins='xu', coin='xu', gems='Ä‘Ă¡ quĂ½', gem='Ä‘Ă¡ quĂ½', cash='tiá»n', money='tiá»n', gold='vĂ ng',
+ item='váº­t pháº©m', items='váº­t pháº©m', inventory='tĂºi Ä‘á»“', shop='cá»­a hĂ ng', store='cá»­a hĂ ng', chest='rÆ°Æ¡ng', chests='rÆ°Æ¡ng',
+ teleport='dá»‹ch chuyá»ƒn', tp='dá»‹ch chuyá»ƒn', walk='Ä‘i bá»™', jump='nháº£y', fly='bay', noclip='xuyĂªn tÆ°á»ng',
+ esp='ESP', aim='ngáº¯m', aimbot='tá»± ngáº¯m', kill='giáº¿t', farming='cĂ y', safe='an toĂ n', mode='cháº¿ Ä‘á»™', type='loáº¡i',
+ time='thá»i gian', wave='Ä‘á»£t', waves='Ä‘á»£t', world='tháº¿ giá»›i', map='báº£n Ä‘á»“', island='Ä‘áº£o', hatch='ná»Ÿ', spin='quay',
+ redeem='Ä‘á»•i mĂ£', code='mĂ£', codes='mĂ£', skip='bá» qua', fast='nhanh', slow='cháº­m', max='tá»‘i Ä‘a', min='tá»‘i thiá»ƒu',
+ on='báº­t', off='táº¯t', status='tráº¡ng thĂ¡i', webhook='webhook', notify='thĂ´ng bĂ¡o', reset='Ä‘áº·t láº¡i', save='lÆ°u', load='táº£i',
 }
 local GLOSS_PHRASE = {
- ['RUM Config'] = 'Cấu hình RUM', ['Kaitun'] = 'Kaitun', ['Farm'] = 'Nông trại', ['Rewards'] = 'Phần thưởng', ['Event'] = 'Sự kiện',
+ ['RUM Config'] = 'Cáº¥u hĂ¬nh RUM', ['Kaitun'] = 'Kaitun', ['Farm'] = 'NĂ´ng tráº¡i', ['Rewards'] = 'Pháº§n thÆ°á»Ÿng', ['Event'] = 'Sá»± kiá»‡n',
 }
 local function glossTranslate(str)
  if GLOSS_PHRASE[str] then return GLOSS_PHRASE[str] end
@@ -3433,13 +3509,16 @@ end
 -- --------------------------------------------------------------- widgets ---
 local function button(parent, text, w, h, fn, opts)
  opts = opts or {}
- local base = opts.bg or C.card2
- local b = new('TextButton', parent, {Size = UDim2.fromOffset(w, h), BackgroundColor3 = base,
+ local function getBase()
+  if type(opts.getBg) == 'function' then return opts.getBg() end
+  return opts.bg or C.card2
+ end
+ local b = new('TextButton', parent, {Size = UDim2.fromOffset(w, h), BackgroundColor3 = getBase(),
   AutoButtonColor = false, Text = L(text), Font = FONT_M, TextSize = opts.size or 12,
   TextColor3 = opts.color or C.text, BorderSizePixel = 0})
  corner(b, 6)
  hook(b.MouseEnter, function() tween(b, .12, {BackgroundColor3 = opts.hover or C.hover}) end, opts.list)
- hook(b.MouseLeave, function() tween(b, .12, {BackgroundColor3 = base}) end, opts.list)
+ hook(b.MouseLeave, function() tween(b, .12, {BackgroundColor3 = getBase()}) end, opts.list)
  hook(b.MouseButton1Click, function()
   local ok, err = guarded('UI/' .. tostring(text), fn)
   if not ok then log('ERROR', 'UI', tostring(err)) end
@@ -3472,7 +3551,7 @@ local function section(name)
  label(f, (settings.lang == 'vi') and name or string.upper(name), 10, C.sub, true, {Position = UDim2.fromOffset(2, 6), Size = UDim2.new(1, -4, 0, 14)})
 end
 
--- Công tắc. get() -> boolean; set(v) -> false nếu thất bại.
+-- CĂ´ng táº¯c. get() -> boolean; set(v) -> false náº¿u tháº¥t báº¡i.
 local function toggleRow(title, desc, get, set)
  local f = row(44)
  rowTitle(f, title, desc, 50)
@@ -3495,13 +3574,13 @@ local function toggleRow(title, desc, get, set)
   local want = not (get() == true)
   if set(want) ~= false then
    paint(true)
-   say(L(title) .. ' · ' .. L(get() and 'ON' or 'OFF'))
+   say(L(title) .. ' Â· ' .. L(get() and 'ON' or 'OFF'))
   end
  end)
- return f
+ return f, paint
 end
 
--- Thanh trượt. commit(v) chạy khi thả tay.
+-- Thanh trÆ°á»£t. commit(v) cháº¡y khi tháº£ tay.
 local function sliderRow(title, min, max, step, get, commit)
  local f = row(58)
  label(f, title, 13, C.text, true, {Position = UDim2.fromOffset(12, 6), Size = UDim2.new(1, -110, 0, 18)})
@@ -3557,7 +3636,7 @@ local function sliderRow(title, min, max, step, get, commit)
  return f
 end
 
--- Chọn một trong nhiều giá trị. get() -> giá trị hiện tại; set(v).
+-- Chá»n má»™t trong nhiá»u giĂ¡ trá»‹. get() -> giĂ¡ trá»‹ hiá»‡n táº¡i; set(v).
 local function segmentRow(title, options, get, set, cols)
  local n = math.max(#options, 1)
  cols = math.min(cols or 3, n)
@@ -3590,7 +3669,7 @@ local function segmentRow(title, options, get, set, cols)
  return f
 end
 
--- Hàng có nút bấm bên phải.
+-- HĂ ng cĂ³ nĂºt báº¥m bĂªn pháº£i.
 local function actionRow(title, desc, btnText, fn, danger)
  local f = row(44)
  rowTitle(f, title, desc, 96)
@@ -3752,7 +3831,10 @@ local function showDebug(startTab)
   BackgroundTransparency = 1, Text = '', Font = Enum.Font.Code, TextSize = 11, TextColor3 = C.text,
   TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, TextWrapped = true,
   MultiLine = true, ClearTextOnFocus = false, TextEditable = false})
- local actBtn
+ local actBtn, filterBtn, clearRemBtn
+ local boxFocused = false
+ hook(box.Focused, function() boxFocused = true end, modalHandlers)
+ hook(box.FocusLost, function() boxFocused = false end, modalHandlers)
  local contentFor
  local function allText()
   local parts = {}
@@ -3794,14 +3876,23 @@ local function showDebug(startTab)
   end
   return nil
  end
- local function paint()
+ local function filterLabel()
+  local d = UI.peekDebug()
+  local f = d and d.remote and d.remote.filterOrigin or 'all'
+  if f == 'game' then return 'Filter: Game'
+  elseif f == 'executor' then return 'Filter: Exec'
+  end
+  return 'Filter: All'
+ end
+ local function paint(keepScroll)
   for name, b in pairs(tabBtns) do
    local on = name == cur
    b.BackgroundColor3 = on and C.accentBg or C.card2
    b.TextColor3 = on and C.accent or C.text
   end
-  box.Text = content()
-  sf.CanvasPosition = Vector2.new(0, 0)
+  local txt = content()
+  if box.Text ~= txt then box.Text = txt end
+  if not keepScroll then sf.CanvasPosition = Vector2.new(0, 0) end
   if actBtn then
    local l = actionLabel()
    actBtn.Visible = l ~= nil
@@ -3812,32 +3903,42 @@ local function showDebug(startTab)
     actBtn.TextColor3 = highlight and C.accent or C.text
    end
   end
+  if filterBtn then
+   filterBtn.Visible = (cur == 'Remotes')
+   if filterBtn.Visible then filterBtn.Text = L(filterLabel()) end
+  end
+  if clearRemBtn then
+   clearRemBtn.Visible = (cur == 'Remotes')
+  end
  end
  for i, name in ipairs(names) do
   local row_, col = (i <= 6) and 0 or 1, (i <= 6) and (i - 1) or (i - 7)
-  local b = button(card, name, 86, 24, function() cur = name; paint() end, {list = modalHandlers, size = 11})
+  local b = button(card, name, 86, 24, function() cur = name; paint() end, {
+   list = modalHandlers, size = 11,
+   getBg = function() return (name == cur) and C.accentBg or C.card2 end,
+  })
   b.Position = UDim2.fromOffset(16 + col * 92, 32 + row_ * 28)
   tabBtns[name] = b
  end
- local bl = button(card, 'Refresh', 84, 28, function() paint() end, {list = modalHandlers})
+ local bl = button(card, 'Refresh', 68, 28, function() paint() end, {list = modalHandlers})
  bl.Position = UDim2.new(0, 16, 1, -40)
- local bc = button(card, 'Copy', 84, 28, function()
+ local bc = button(card, 'Copy', 56, 28, function()
   local cb = type(setclipboard) == 'function' and setclipboard or type(toclipboard) == 'function' and toclipboard or nil
   if cb then
    local ok = pcall(function() cb(box.Text) end)
    if ok then say('Copied') else say('Copy failed', true) end
   else say('Clipboard is not supported by this executor', true) end
  end, {list = modalHandlers})
- bc.Position = UDim2.new(0, 108, 1, -40)
- local ba = button(card, 'Copy all', 84, 28, function()
+ bc.Position = UDim2.new(0, 90, 1, -40)
+ local ba = button(card, 'Copy all', 68, 28, function()
   local cb = type(setclipboard) == 'function' and setclipboard or type(toclipboard) == 'function' and toclipboard or nil
   if not cb then say('Clipboard is not supported by this executor', true) return end
   local text = allText()
   local ok = pcall(function() cb(text) end)
   say(ok and 'Report copied' or 'Copy failed', not ok)
  end, {list = modalHandlers})
- ba.Position = UDim2.new(0, 200, 1, -40)
- actBtn = button(card, 'Run', 110, 28, function()
+ ba.Position = UDim2.new(0, 152, 1, -40)
+ actBtn = button(card, 'Run', 96, 28, function()
   if cur == 'Errors' then dbg.errors = {}; paint(); return end
   if cur == 'Self-test' then
    selfText = 'Running...'
@@ -3857,12 +3958,13 @@ local function showDebug(startTab)
    if d and d.Remotes then
     if isRemoteOn() then
      d.Remotes.Stop()
-     say('Remote Scanner · OFF')
+     say(L('Remote Scanner') .. ' Â· ' .. L('OFF'))
     else
      local ok, err = d.Remotes.Start()
-     if not ok then say(tostring(err), true) else say('Remote Scanner · ON') end
+     if not ok then say(tostring(err), true) else say(L('Remote Scanner') .. ' Â· ' .. L('ON')) end
     end
    end
+   if UI._syncDebugToggles then UI._syncDebugToggles() end
    paint()
    return
   end
@@ -3877,11 +3979,38 @@ local function showDebug(startTab)
   elseif cur == 'State' then d.baseline = d.Snapshot('baseline'); d.StartWatchers()
   end
   paint()
- end, {list = modalHandlers})
- actBtn.Position = UDim2.new(0, 292, 1, -40)
- local bx = button(card, 'Close', 80, 28, closeModal, {list = modalHandlers})
- bx.Position = UDim2.new(1, -96, 1, -40)
+ end, {
+  list = modalHandlers,
+  getBg = function() return (cur == 'Remotes' and isRemoteOn()) and C.accentBg or C.card2 end,
+ })
+ actBtn.Position = UDim2.new(0, 226, 1, -40)
+ filterBtn = button(card, 'Filter: All', 92, 28, function()
+  local d = UI.peekDebug()
+  if not d or not d.Remotes then say('Turn Debug on first (Settings > Debug)', true); return end
+  local f = d.remote.filterOrigin or 'all'
+  local nxt = (f == 'all') and 'game' or ((f == 'game') and 'executor' or 'all')
+  d.Remotes.SetFilter(nxt)
+  paint()
+ end, {list = modalHandlers, size = 11})
+ filterBtn.Position = UDim2.new(0, 328, 1, -40)
+ clearRemBtn = button(card, 'Clear', 62, 28, function()
+  local d = UI.peekDebug()
+  if d and d.Remotes then d.Remotes.Clear() end
+  paint()
+ end, {list = modalHandlers, size = 11})
+ clearRemBtn.Position = UDim2.new(0, 426, 1, -40)
+ local bx = button(card, 'Close', 64, 28, closeModal, {list = modalHandlers})
+ bx.Position = UDim2.new(1, -80, 1, -40)
  paint()
+ -- Live refresh nháº¹ má»—i 0.8s cho cĂ¡c tab realtime (táº¡m dá»«ng khi Ä‘ang bĂ´i Ä‘en copy)
+ local liveTabs = {Remotes = true, Actions = true, Console = true, State = true, Conflicts = true, Summary = true}
+ task.spawn(function()
+  while aliveUI and debugCard == card and card.Parent do
+   task.wait(0.8)
+   if not (aliveUI and debugCard == card and card.Parent) then break end
+   if not boxFocused and liveTabs[cur] then pcall(paint, true) end
+  end
+ end)
 end
 UI.showDebug = showDebug
 
@@ -3924,7 +4053,7 @@ function UI.setDebug(on)
  d.StartWatchers()
  pcall(function() d.baseline = d.Snapshot('baseline') end)
  pcall(function() d.lastButtons = d.ScanButtons() end)
- -- Lớp 1.3: Không tự động hook __namecall khi bật Debug; người dùng tự bật tay trong tab Remotes nếu cần
+ -- Lá»›p 1.3: KhĂ´ng tá»± Ä‘á»™ng hook __namecall khi báº­t Debug; ngÆ°á»i dĂ¹ng tá»± báº­t tay trong tab Remotes náº¿u cáº§n
  d.Log('INFO', 'Debug', 'Scanning started. Remote scanner stays OFF by default (Safe Mode).')
  say('Debug ON: scanning UI, state and errors (remote hook stays OFF)')
  return true
@@ -4032,10 +4161,10 @@ function pages.Home()
   cb.AnchorPoint = Vector2.new(1, .5); cb.Position = UDim2.new(1, -12, .5, 0)
  end
  section('Language')
- segmentRow('Interface language', {'English', 'Tiếng Việt'},
-  function() return settings.lang == 'vi' and 'Tiếng Việt' or 'English' end,
+ segmentRow('Interface language', {'English', 'Tiáº¿ng Viá»‡t'},
+  function() return settings.lang == 'vi' and 'Tiáº¿ng Viá»‡t' or 'English' end,
   function(v)
-   settings.lang = (v == 'Tiếng Việt') and 'vi' or 'en'
+   settings.lang = (v == 'Tiáº¿ng Viá»‡t') and 'vi' or 'en'
    if settings.lang == 'vi' then pcall(UI.trReset) end
    pcall(function() if capability.save then writefile('RUMScript_Bridge_Lang.txt', settings.lang) end end)
    queueSave()
@@ -4149,7 +4278,7 @@ function pages.Settings()
  end)
  actionRow('Other server', 'Switch to a random server', 'Hop', function()
   confirmAction('Switch server?', 'Leave this server and join another server of this game.', function()
-   say('Looking for a server…')
+   say('Looking for a serverâ€¦')
    task.spawn(function()
     local ok, msg = extras.serverHop('random')
     say(msg or (ok and 'Done' or 'Failed'), not ok)
@@ -4158,7 +4287,7 @@ function pages.Settings()
  end)
  actionRow('Smallest server', 'Join the emptiest server', 'Hop', function()
   confirmAction('Switch server?', 'Leave this server and join the emptiest one with room.', function()
-   say('Looking for a server…')
+   say('Looking for a serverâ€¦')
    task.spawn(function()
     local ok, msg = extras.serverHop('small')
     say(msg or (ok and 'Done' or 'Failed'), not ok)
@@ -4179,8 +4308,20 @@ function pages.Settings()
   say('Stopped ' .. tostring(n) .. ' active feature(s)')
  end, true)
  section('Debug')
- settingToggle('Debug', 'Off by default. On = scan UI, state and errors (remote hook stays off)', 'debugOn')
- toggleRow('Remote Scanner', 'Hook __namecall to record FireServer / InvokeServer calls',
+ local paintDebugToggle, paintRemoteToggle
+ local function syncDebugToggles()
+  if paintDebugToggle then pcall(paintDebugToggle, true) end
+  if paintRemoteToggle then pcall(paintRemoteToggle, true) end
+ end
+ UI._syncDebugToggles = syncDebugToggles
+ _, paintDebugToggle = toggleRow('Debug', 'Off by default. On = scan UI, state and errors (remote hook stays off)',
+  function() return settings.debugOn == true end,
+  function(v)
+   local ok = applySetting('debugOn', v)
+   if ok then syncDebugToggles() end
+   return ok
+  end)
+ _, paintRemoteToggle = toggleRow('Remote Scanner', 'Hook __namecall to record FireServer / InvokeServer calls',
   function()
    local d = UI.peekDebug()
    return d ~= nil and d.remote ~= nil and d.remote.hooked == true and d.remote.enabled == true
@@ -4195,12 +4336,12 @@ function pages.Settings()
     if not d or not d.Remotes then say('Debug V2 unavailable', true); return false end
     local ok, err = d.Remotes.Start()
     if not ok then say(tostring(err), true); return false end
-    say('Remote Scanner · ON')
+    syncDebugToggles()
     return true
    else
     local d = UI.peekDebug()
     if d and d.Remotes then d.Remotes.Stop() end
-    say('Remote Scanner · OFF')
+    syncDebugToggles()
     return true
    end
   end)
@@ -4280,6 +4421,7 @@ local function featurePage(tabName)
 end
 
 local function clearPage()
+ UI._syncDebugToggles = nil
  for _, c in ipairs(pageHandlers) do pcall(function() c:Disconnect() end) end
  table.clear(pageHandlers)
  for _, it in ipairs(pageHost:GetChildren()) do
@@ -4426,10 +4568,24 @@ local function ensureFeatureTab(tabName)
  table.insert(UI.FeatureTabs, tabName)
  return true
 end
+local pendingNavRefresh, pendingPageRefresh = false, nil
 local function onFeatureRegistered(entry)
  local isNew = ensureFeatureTab(entry.tab)
- if isNew then pcall(renderNav) end
- if currentPage == entry.tab then UI.show(entry.tab) end
+ if isNew and not pendingNavRefresh then
+  pendingNavRefresh = true
+  task.defer(function()
+   pendingNavRefresh = false
+   if aliveUI then pcall(renderNav) end
+  end)
+ end
+ if currentPage == entry.tab and pendingPageRefresh ~= entry.tab then
+  pendingPageRefresh = entry.tab
+  task.defer(function()
+   local tab = pendingPageRefresh
+   pendingPageRefresh = nil
+   if aliveUI and currentPage == tab then UI.show(tab) end
+  end)
+ end
 end
 function UI.AddToggle(opts)
  opts = opts or {}
@@ -4569,14 +4725,14 @@ local function startNative()
  imageStatus = assets.logo ~= '' and 'Embedded logo assigned (render unverified)' or 'Embedded logo unavailable; fallback text'
  status('Artwork', 'Logo URI=' .. tostring(assets.logo ~= ''))
 
- -- Cửa sổ chính
+ -- Cá»­a sá»• chĂ­nh
  main = new('Frame', root, {Name = 'Window', AnchorPoint = Vector2.new(.5, .5), Position = UDim2.fromScale(.5, .5),
   Size = UDim2.fromOffset(W, H), BackgroundColor3 = C.bg, BackgroundTransparency = ALPHA, BorderSizePixel = 0})
  corner(main, 12)
  stroke(main, C.line, 1)
  scaling = new('UIScale', main, {Scale = 1})
 
- -- Thanh trên (kéo để di chuyển)
+ -- Thanh trĂªn (kĂ©o Ä‘á»ƒ di chuyá»ƒn)
  local bar = new('Frame', main, {Size = UDim2.new(1, 0, 0, 40), BackgroundColor3 = C.side, BackgroundTransparency = 1, BorderSizePixel = 0, Active = true})
  corner(bar, 12)
  new('Frame', main, {Position = UDim2.fromOffset(0, 40), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = C.line, BorderSizePixel = 0})
@@ -4590,7 +4746,7 @@ local function startNative()
  local brand = label(bar, '<font color="#ECECF0">RUM</font><font color="#84E238">Script</font>', 14, C.text, true,
   {Position = UDim2.fromOffset(44, 0), Size = UDim2.fromOffset(100, 40), RichText = true})
  titleLabel = label(bar, 'Home', 12, C.sub, false, {Position = UDim2.fromOffset(142, 0), Size = UDim2.new(1, -250, 1, 0)})
- local bMin = button(bar, '–', 28, 24, function() setMinimized(true) end, {size = 14, list = navHandlers})
+ local bMin = button(bar, 'â€“', 28, 24, function() setMinimized(true) end, {size = 14, list = navHandlers})
  bMin.AnchorPoint = Vector2.new(1, .5); bMin.Position = UDim2.new(1, -56, .5, 0)
  local bClose = button(bar, 'X', 28, 24, function()
   confirmAction('Close RUM Script?', 'Turns off the UI and running features. Run the script again to reopen.', closeNative, 'Close')
@@ -4608,7 +4764,7 @@ local function startNative()
  new('UIListLayout', navHost, {Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder})
  label(side, 'rumscript.com', 10, C.off, false, {Position = UDim2.new(0, 14, 1, -24), Size = UDim2.new(1, -28, 0, 14)})
 
- -- Khu nội dung
+ -- Khu ná»™i dung
  pageHost = new('ScrollingFrame', main, {Position = UDim2.fromOffset(132, 41), Size = UDim2.new(1, -132, 1, -41),
   BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = C.off,
   CanvasSize = UDim2.fromOffset(0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y})
@@ -4616,14 +4772,14 @@ local function startNative()
   PaddingRight = UDim.new(0, 14), PaddingBottom = UDim.new(0, 14)})
  new('UIListLayout', pageHost, {Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder})
 
- -- Thông báo nhỏ
+ -- ThĂ´ng bĂ¡o nhá»
  toastBox = new('Frame', main, {AnchorPoint = Vector2.new(.5, 1), Position = UDim2.new(.5, 66, 1, -10),
   Size = UDim2.fromOffset(280, 30), BackgroundColor3 = C.card2, BorderSizePixel = 0, Visible = false, ZIndex = 40})
  corner(toastBox, 8)
  stroke(toastBox, C.line, 1)
  toastLabel = label(toastBox, '', 12, C.text, false, {Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -24, 1, 0), ZIndex = 41})
 
- -- Logo thu nhỏ (khi thu gọn cửa sổ): kéo được, bấm để mở lại
+ -- Logo thu nhá» (khi thu gá»n cá»­a sá»•): kĂ©o Ä‘Æ°á»£c, báº¥m Ä‘á»ƒ má»Ÿ láº¡i
  assets.leaf = loadAsset('leaf', LEAF_DATA)
  local leafImage = assets.leaf ~= '' and assets.leaf or assets.logo
  mini = new('ImageButton', root, {Name = Safe.RandomName(), AnchorPoint = Vector2.new(.5, .5), Position = UDim2.fromOffset(42, 42),
@@ -4666,7 +4822,7 @@ local function startNative()
   end
  end, navHandlers)
 
- -- Kéo cửa sổ bằng thanh trên
+ -- KĂ©o cá»­a sá»• báº±ng thanh trĂªn
  local dragging, dragStart, dragOrigin
  hook(bar.InputBegan, function(inp)
   if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
@@ -4683,7 +4839,7 @@ local function startNative()
   if dragging and (inp == dragging or inp.UserInputType == Enum.UserInputType.MouseButton1) then dragging = nil end
  end, navHandlers)
 
- -- Kéo logo thu nhỏ (không mở nhầm khi kéo)
+ -- KĂ©o logo thu nhá» (khĂ´ng má»Ÿ nháº§m khi kĂ©o)
  local mDrag, mStart, mOrigin, mMoved, mSuppress = nil, nil, nil, false, 0
  hook(mini.InputBegan, function(inp)
   if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
@@ -4716,7 +4872,7 @@ local function startNative()
  end, navHandlers)
 
 
- -- Hiện FPS / Ping
+ -- Hiá»‡n FPS / Ping
  local statsLabel = label(root, '', 12, C.text, true, {AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 8),
   Size = UDim2.fromOffset(150, 22), BackgroundTransparency = .25, BackgroundColor3 = C.bg,
   TextXAlignment = Enum.TextXAlignment.Center, Visible = false, ZIndex = 30})
@@ -4737,7 +4893,7 @@ local function startNative()
     local ok2, p = pcall(function() return player:GetNetworkPing() end)
     if ok2 and type(p) == 'number' then ping = tostring(math.floor(p * 1000 + .5)) end
    end
-   statsLabel.Text = fps .. ' FPS · ' .. ping .. ' ms'
+   statsLabel.Text = fps .. ' FPS Â· ' .. ping .. ' ms'
   end
  end, navHandlers)
 
@@ -4752,12 +4908,12 @@ local function startNative()
   end, navHandlers)
  end)
 
- -- RightShift: ẩn / hiện
+ -- RightShift: áº©n / hiá»‡n
  hook(UserInputService.InputBegan, function(inp, processed)
   if not processed and inp.KeyCode == Enum.KeyCode.RightShift then setMinimized(not UI.isMinimized) end
  end, navHandlers)
 
- -- Co giãn theo màn hình
+ -- Co giĂ£n theo mĂ n hĂ¬nh
  local function fit()
   local cam = workspace.CurrentCamera
   if not cam or not scaling then return end
@@ -4807,7 +4963,7 @@ local function startNative()
  end
  label(splash, '<font color="#ECECF0">RUM</font><font color="#84E238">Script</font>', 18, C.text, true,
   {Position = UDim2.fromOffset(68, 16), Size = UDim2.new(1, -86, 0, 22), RichText = true, ZIndex = 61})
- local splashText = label(splash, 'Loading interface…', 12, C.sub, false,
+ local splashText = label(splash, 'Loading interfaceâ€¦', 12, C.sub, false,
   {Position = UDim2.fromOffset(68, 40), Size = UDim2.new(1, -86, 0, 16), ZIndex = 61})
  local track = new('Frame', splash, {Position = UDim2.fromOffset(18, 82), Size = UDim2.new(1, -36, 0, 5),
   BackgroundColor3 = C.card2, BorderSizePixel = 0, ZIndex = 61})
@@ -4817,7 +4973,7 @@ local function startNative()
  tw(splashScale, .3, {Scale = 1}, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
  task.spawn(function()
   local ok = pcall(function()
-   for _, step in ipairs({{'Loading interface…', .4}, {'Loading features…', .78}, {'Ready', 1}}) do
+   for _, step in ipairs({{'Loading interfaceâ€¦', .4}, {'Loading featuresâ€¦', .78}, {'Ready', 1}}) do
     if not aliveUI then return end
     splashText.Text = L(step[1])
     tw(fill, .24, {Size = UDim2.fromScale(step[2], 1)}, Enum.EasingStyle.Quad)
@@ -4831,7 +4987,7 @@ local function startNative()
   openWindow()
  end)
 
- -- Khôi phục các chức năng đã lưu
+ -- KhĂ´i phá»¥c cĂ¡c chá»©c nÄƒng Ä‘Ă£ lÆ°u
  if settings.antiAFK then
   local armed, why = applyAntiAFK()
   if not armed then
@@ -4881,7 +5037,7 @@ if not ok then
 end
 end -- do
 
--- Expose UI theo 2 cách: giá trị return (Key Hub "Tự động nạp UI") và biến global.
+-- Expose UI theo 2 cĂ¡ch: giĂ¡ trá»‹ return (Key Hub "Tá»± Ä‘á»™ng náº¡p UI") vĂ  biáº¿n global.
 globalEnv.RUMScript_UI = UI
 globalEnv.RUMScript_Safe = Safe
 -- Aliases that gameplay scripts look for (locateSharedUI: env.UI / env.RUM_UI).
