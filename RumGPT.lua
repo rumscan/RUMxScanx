@@ -1,14 +1,15 @@
 -- =====================================================================
--- RUM AUTO PRO x SCANxGemini V4.1.1 OBSIDIAN HUB
+-- RUM AUTO PRO x SCANxGemini V4.1.2 OBSIDIAN HUB
 -- Core Engine: 4-Tier Remote Spy + Direct Hook + Lossless JSONL Spill
 --              Fuzz / Binary-Search Burst / Precondition Learner / SOS
 --              Source Decompiler + Data Modules + Live GC + World/UI Map
 -- Changelog:
+--   * V4.1.2: Full spill drain before export readback, deduped ServerPush samples, synced CALLER: ALL HUD
 --   * V4.1.1: Word-boundary noise filter, aliased Remote snippets, AI/ error log, captureAllCallers=true
---   * V4.1.0: Adaptive AI/ pack (GameProfile, ServerPush, Compact DataModules, ±15L Logic Snippets)
+--   * V4.1.0: Adaptive AI/ pack (GameProfile, ServerPush, Compact DataModules, +-15L Logic Snippets)
 --   * V4.0.7: Passive noise filter, universal stat watcher, World GetAttributes(), LoopRole/failureReasons
---   * V3.5–4.0: Obsidian HUD, nested GC/Replica, equipment _sig diff, PKZIP export, 85 Self-Tests
---   * V2.x–3.4: E2E Trace Reconciliation, Catch-Up Checklist, 5-Pillar QA Summary, Safe UTF-8 JSON
+--   * V3.5-4.0: Obsidian HUD, nested GC/Replica, equipment _sig diff, PKZIP export, 85 Self-Tests
+--   * V2.x-3.4: E2E Trace Reconciliation, Catch-Up Checklist, 5-Pillar QA Summary, Safe UTF-8 JSON
 -- =====================================================================
 
 -- Autoexec boot guard: doi game load xong + 3 frame Heartbeat on dinh
@@ -92,7 +93,7 @@ do
 end
 
 local AP = {
-    VERSION = "4.1.1-obsidian-pro",
+    VERSION = "4.1.2-obsidian-pro",
     SELF_TEST_TOTAL = 85,
     PLACE_ID = game.PlaceId,
     UNIVERSE_ID = (function() local ok, v = pcall(function() return game.GameId end); return ok and tonumber(v) or 0 end)(),
@@ -752,7 +753,12 @@ function FS.newSpill(filePath, opts)
         return true
     end
     function sp.freezeAndRotate(nextLivePath)
-        sp.flush(40)
+        local drainGuard = 0
+        while sp.pending() > 0 and drainGuard < 60 do
+            drainGuard = drainGuard + 1
+            local flushed = sp.flush(40, true)
+            if flushed == 0 then break end
+        end
         local frozenFile = sp.file
         local frozenStats = {
             enabled = sp.enabled, file = sp.file, written = sp.written,
@@ -3180,7 +3186,18 @@ local function recordIncoming(inst, cls, methodLabel, argsPack, retPack)
         if #SPY.incoming > SPY.maxIncoming then table.remove(SPY.incoming, 1); LOSS.record("incomingDropped", "maxIncoming_cap", 1) end
         local r = getRemoteStat(cPath, luauPath, cls, methodLabel, inst)
         r.eventsIn = r.eventsIn + 1
-        if #r.sampleIncoming < 6 then r.sampleIncoming[#r.sampleIncoming + 1] = { method = methodLabel, subCommand = subCmd, argsN = cloned.n, argsLuau = argsLuau, returnLuau = retLuau, t = tRel } end
+        if #r.sampleIncoming < 6 then
+            local sigKey = tostring(methodLabel) .. "|" .. tostring(subCmd or "") .. "|" .. tostring(cloned.n)
+            local dupSig = false
+            for _, si0 in ipairs(r.sampleIncoming) do
+                if (tostring(si0.method) .. "|" .. tostring(si0.subCommand or "") .. "|" .. tostring(si0.argsN)) == sigKey then
+                    dupSig = true; break
+                end
+            end
+            if not dupSig then
+                r.sampleIncoming[#r.sampleIncoming + 1] = { method = methodLabel, subCommand = subCmd, argsN = cloned.n, argsLuau = argsLuau, returnLuau = retLuau, t = tRel }
+            end
+        end
         if SPY.spill and SPY.spill.enabled then
             SPY.spill.push({ k = "in", t = tRel, m = methodLabel, r = cPath, sub = subCmd, n = cloned.n, a = argsLuau, ret = retLuau })
         end
@@ -10277,7 +10294,7 @@ function AP.exportAll(opts)
             }
 
             writeAiJson("00_AI_MASTER_BRIEF.json", masterBrief, "ai_master_brief")
-            logMsg("INFO", ("Exported AI/ V4.1.1 pack [%s | %d files]: %s"):format(
+            logMsg("INFO", ("Exported AI/ V4.1.2 pack [%s | %d files]: %s"):format(
                 archetype, #packFilesOrdered, table.concat(exportedSizes, ", ")))
         end)
         if not okAiExp then
@@ -11230,7 +11247,7 @@ label(dragHandle, "RUM AUTO PRO", UDim2.fromOffset(26, 0), UDim2.fromOffset(112,
 local verPill = mk("TextLabel", dragHandle, {
     Position = UDim2.fromOffset(138, 10), Size = UDim2.fromOffset(92, 18),
     BackgroundColor3 = PAL.bgSurface, Font = Enum.Font.GothamBold, TextSize = 9,
-    TextColor3 = PAL.greenSoft, Text = "V4.1.1 OBSIDIAN", BorderSizePixel = 0,
+    TextColor3 = PAL.greenSoft, Text = "V4.1.2 OBSIDIAN", BorderSizePixel = 0,
 })
 rounded(verPill, 5); border(verPill)
 
@@ -11399,12 +11416,13 @@ local testBtn = mk("TextButton", logTop, {
     TextSize = 9, Text = "TEST " .. tostring(AP.SELF_TEST_TOTAL), BorderSizePixel = 0, AutoButtonColor = false,
 })
 rounded(testBtn, 5); border(testBtn, PAL.stroke)
+local initAllCallers = (AP.Spy and AP.Spy.captureAllCallers == true)
 local callerBtn = mk("TextButton", logTop, {
     AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -136, 0, 0), Size = UDim2.fromOffset(82, 20),
-    BackgroundColor3 = PAL.bgSurface, TextColor3 = PAL.textSub, Font = Enum.Font.GothamBold,
-    TextSize = 9, Text = "CALLER: GAME", BorderSizePixel = 0, AutoButtonColor = false,
+    BackgroundColor3 = PAL.bgSurface, TextColor3 = initAllCallers and PAL.amberSoft or PAL.textSub, Font = Enum.Font.GothamBold,
+    TextSize = 9, Text = initAllCallers and "CALLER: ALL" or "CALLER: GAME", BorderSizePixel = 0, AutoButtonColor = false,
 })
-rounded(callerBtn, 5); local callerStroke = border(callerBtn, PAL.stroke)
+rounded(callerBtn, 5); local callerStroke = border(callerBtn, initAllCallers and PAL.amberStroke or PAL.stroke)
 addConn(callerBtn.Activated, function()
     local on = AP.setCaptureAllCallers(not (AP.Spy and AP.Spy.captureAllCallers))
     callerBtn.Text = on and "CALLER: ALL" or "CALLER: GAME"
@@ -11441,7 +11459,7 @@ pillRound(pill); border(pill)
 local pillScale = mk("UIScale", pill, { Scale = 1 })
 local dot = mk("Frame", pill, { Position = UDim2.fromOffset(9, 11), Size = UDim2.fromOffset(6, 6), BackgroundColor3 = PAL.greenSoft, BorderSizePixel = 0 })
 pillRound(dot)
-local miniLabel = label(pill, "V4.1.1 | 0%", UDim2.fromOffset(20, 0), UDim2.new(1, -24, 1, -2), 10, PAL.text, true)
+local miniLabel = label(pill, "V4.1.2 | 0%", UDim2.fromOffset(20, 0), UDim2.new(1, -24, 1, -2), 10, PAL.text, true)
 miniLabel.TextTruncate = Enum.TextTruncate.AtEnd
 local miniTrack = mk("Frame", pill, { Position = UDim2.new(0, 0, 1, -2), Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = PAL.bgSurfaceHov, BorderSizePixel = 0 })
 local miniFill = mk("Frame", miniTrack, { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = PAL.accentGreen, BorderSizePixel = 0 })
@@ -11559,7 +11577,7 @@ function Hub:SetProgress(pct, title, desc, badge, waiting)
     else
         progFill.BackgroundColor3 = PAL.accentGreen; miniFill.BackgroundColor3 = PAL.accentGreen
         badgeLbl.BackgroundColor3 = PAL.bgSurfaceHov; badgeLbl.TextColor3 = PAL.greenSoft; dot.BackgroundColor3 = PAL.greenSoft
-        miniLabel.Text = string.format("V4.1.1 | %d%%", pct)
+        miniLabel.Text = string.format("V4.1.2 | %d%%", pct)
     end
     local phase = AP.runState.phase
     if AP.runState.state == "RUNNING" and phase ~= "PLAYTEST" then
@@ -12175,9 +12193,9 @@ else
         local pN = (okZ and zc == 1 and 1 or 0) + (okH and 1 or 0) + (okS and 1 or 0)
         AP.lastSelfTestReport = { status = (pN == 3) and "SMOKE_PASS_3_OF_3" or "SMOKE_FAIL", executedAtUtc = U.utc(), total = AP.SELF_TEST_TOTAL, executed = 3, pass = pN, fail = 3 - pN, scope = "BOOT_SMOKE_ONLY", results = {} }
     end)
-    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V4.1.1 Obsidian.")
+    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V4.1.2 Obsidian.")
 end
-logMsg("INFO", ("RUM AutoPro x SCANxGPT V4.1.1 Obsidian ready! UI=%s | Exec=%s | Dir=%s"):format(
+logMsg("INFO", ("RUM AutoPro x SCANxGPT V4.1.2 Obsidian ready! UI=%s | Exec=%s | Dir=%s"):format(
     tostring(AP.UI_CONTAINER_KIND), tostring(AP.executorCaps and AP.executorCaps.executor or "?"), tostring(FS.ensureDir())))
 
 -- V3.9.8 Pre-Teleport auto-flush & Old Spill cleanup (keep latest 2)
