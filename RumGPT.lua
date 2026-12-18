@@ -1,9 +1,11 @@
 -- =====================================================================
--- RUM AUTO PRO x SCANxGemini V4.1.4 OBSIDIAN HUB
+-- RUM AUTO PRO x SCANxGemini V4.1.6 OBSIDIAN HUB
 -- Core Engine: 4-Tier Remote Spy + Direct Hook + Lossless JSONL Spill
 --              Fuzz / Binary-Search Burst / Precondition Learner / SOS
 --              Source Decompiler + Data Modules + Live GC + World/UI Map
 -- Changelog:
+--   * V4.1.6: Ultra-light Export (pack ~50KB AI/ ZIP instead of 30MB full-ZIP OOM spike, skip 2x JSONDecode on giant source chunks, live HUD progress)
+--   * V4.1.5: Anti-freeze Scan & Hash (yielding U.hashAsync for large files, cooperative yields in UI_MAP/SRC/GC/DATA_MOD, pause spy in AP.scanAll)
 --   * V4.1.4: Anti-freeze Export (cooperative task.wait yields in JSONL/Validate/Snippets, fast chunked ZIP, pause spy during export)
 --   * V4.1.3: Fix export-time trace race (ignore post-freeze seq > expectedOutCalls in E2E Trace audit)
 --   * V4.1.2: Full spill drain before export readback, deduped ServerPush samples, synced CALLER: ALL HUD
@@ -95,7 +97,7 @@ do
 end
 
 local AP = {
-    VERSION = "4.1.4-obsidian-pro",
+    VERSION = "4.1.6-obsidian-pro",
     SELF_TEST_TOTAL = 85,
     PLACE_ID = game.PlaceId,
     UNIVERSE_ID = (function() local ok, v = pcall(function() return game.GameId end); return ok and tonumber(v) or 0 end)(),
@@ -340,6 +342,24 @@ function U.hash(s)
     end
     return string.format("%08x%08x", h1, h2)
 end
+function U.hashAsync(s, allowYield)
+    s = tostring(s or "")
+    if not allowYield or #s <= 65536 or type(task) ~= "table" or type(task.wait) ~= "function" then
+        return U.hash(s)
+    end
+    local h1, h2 = 2166136261, 84696351
+    local lastY = os.clock()
+    for i = 1, #s do
+        local b = string.byte(s, i)
+        h1 = bit32.bxor(h1, b); h1 = (bit32.lshift(h1, 24) + h1 * 403) % 4294967296
+        h2 = bit32.bxor(h2, b); h2 = (bit32.lshift(h2, 24) + h2 * 403) % 4294967296
+        if i % 65536 == 0 and (os.clock() - lastY) >= 0.010 then
+            task.wait()
+            lastY = os.clock()
+        end
+    end
+    return string.format("%08x%08x", h1, h2)
+end
 
 U._pathCache = setmetatable({}, { __mode = "k" })
 U._pathWatched = setmetatable({}, { __mode = "k" })
@@ -574,11 +594,12 @@ function FS.writeVerified(filename, text, opts)
         if not opts.noTrack then FS.filesWritten[filename] = recFast end
         return recFast
     end
-    local hashStr = U.hash(text)
+    local canYHash = (backend == nil)
+    local hashStr = U.hashAsync(text, canYHash)
     local status, verifyMethod = "WRITTEN_UNVERIFIED", "no_reader"
     if type(readFn) == "function" then
         local okR, back = pcall(readFn, fullPath)
-        if not okR or type(back) ~= "string" or #back ~= #text or U.hash(back) ~= hashStr then
+        if not okR or type(back) ~= "string" or #back ~= #text or U.hashAsync(back, canYHash) ~= hashStr then
             return { file = fullPath, name = filename, role = opts.role or "data", status = "FAILED", verifyMethod = "readback_hash", error = "readback_mismatch", bytes = #text, hash = hashStr }
         end
         status, verifyMethod = "VERIFIED", "readback_hash"
@@ -5344,7 +5365,7 @@ function SRC.scanAll(progressCb)
                 end
             end
         end
-        if i % 4 == 0 then task.wait() end
+        task.wait()
     end
 
     local startRem = stopIdx or (limit + 1)
@@ -5530,7 +5551,7 @@ function DATA_MOD.scanAll(progressCb)
             end
         end
         DATA_MOD.safetyAudit.modules[#DATA_MOD.safetyAudit.modules + 1] = auditRec
-        if i % 8 == 0 then task.wait() end
+        if i % 2 == 0 then task.wait() end
     end
     local unextractedGaps = {}
     for _, mRec in ipairs(DATA_MOD.safetyAudit.modules) do
@@ -5665,7 +5686,7 @@ function GC_SCAN.scanNow()
                         end
                     end
                 end
-                    if i % 800 == 0 then task.wait() end
+                    if i % 400 == 0 then task.wait() end
                 end
                 if #gcTables > 0 or #gcRemotes > 0 then break end
                 if gcAttempt == 1 then task.wait(0.15) end
@@ -6018,10 +6039,14 @@ function UI_MAP.scanNow()
     local ownUi = AP.uiRoot or playerGui:FindFirstChild("RUM_AutoPro_V3_UI") or playerGui:FindFirstChild("RUM_AutoPro_V2_5_M_UI") or playerGui:FindFirstChild("RUM_AutoPro_V2_5_UI")
     local hasGetConn = (type(getconnections) == "function")
     local getConst = (type(debug) == "table" and type(debug.getconstants) == "function") and debug.getconstants or ((type(getconstants) == "function") and getconstants or nil)
+    local uiLastY = os.clock()
     for _, sg in ipairs(playerGui:GetChildren()) do
+        if AP.closed then break end
         if sg ~= ownUi and sg:IsA("LayerCollector") then
             local btnCnt = 0
-            for _, d in ipairs(sg:GetDescendants()) do
+            for dIdx, d in ipairs(sg:GetDescendants()) do
+                if AP.closed then break end
+                if dIdx % 250 == 0 or (os.clock() - uiLastY) >= 0.012 then task.wait(); uiLastY = os.clock() end
                 if d:IsA("GuiButton") then
                     btnCnt = btnCnt + 1
                     if #buttons < 350 then
@@ -6634,13 +6659,14 @@ function AP.validateExport(opts)
                 report.fileStatuses[#report.fileStatuses + 1] = { file = f.name, status = "UNREADABLE" }
             else
                 local hasHash = (type(f.hash) == "string" and #f.hash > 0)
-                local hOk = (not hasHash) or (U.hash(content) == f.hash)
+                local hOk = (not hasHash) or (U.hashAsync(content, veCanWait) == f.hash)
                 local lowerName = tostring(f.name or bn):lower()
                 local isJson = (lowerName:sub(-5) == ".json")
                 local isJsonl = (lowerName:sub(-6) == ".jsonl") or (lowerName:sub(-7) == ".ndjson")
 
-                local decJson = isJson and U.jdec(content) or nil
-                local jOk = (not isJson) or (decJson ~= nil)
+                local isGiantSrc = (not opts.backend and isJson and #content > 500000 and bn:sub(1, 16) == "02_SOURCE_CODE_P")
+                local decJson = (isJson and not isGiantSrc) and U.jdec(content) or nil
+                local jOk = (not isJson) or (decJson ~= nil) or (isGiantSrc and content:sub(1, 1) == "{" and content:sub(-1) == "}")
                 local jsonlRep = nil
                 if isJsonl then
                     jsonlRep = AP.validateJsonlContent(f.name or bn, content, opts)
@@ -8867,6 +8893,8 @@ end
 function AP.scanAll(progressCb)
     if AP.busy then return false, "busy" end
     AP.busy = true
+    local prevFuzzBusy = SPY.fuzzBusy
+    SPY.fuzzBusy = true
     local ok, err = pcall(function()
         if not SPY.enabled then SPY.start() end
         pcall(SPY.discoverAndAttachAll)
@@ -8881,6 +8909,7 @@ function AP.scanAll(progressCb)
         UI_MAP.scanNow()
         if AP.KaitunIntel then pcall(AP.KaitunIntel.scanNow) end
     end)
+    SPY.fuzzBusy = prevFuzzBusy
     AP.busy = false
     if not ok then logMsg("ERROR", "ScanAll loi: " .. tostring(err)); return false, tostring(err) end
     logMsg("INFO", "QUET XONG! Co the bam '3. FUZZ + BURST' hoac '4. XUAT FOLDER AI'.")
@@ -9366,7 +9395,7 @@ function AP.exportAll(opts)
     local tExp0 = os.clock()
     FS.filesWritten = {}
     FS._zipEntries = nil
-    if not opts.skipZip then FS._zipEntries = {} end
+    if not opts.skipZip and (opts.backend ~= nil or opts.fullZip == true) then FS._zipEntries = {} end
     AP.encodingAudit = {}
     local writtenList, verifiedCnt, unverifiedCnt, failedCnt = {}, 0, 0, 0
     local function pushFile(res)
@@ -9469,6 +9498,7 @@ function AP.exportAll(opts)
         local expectedOutCallsAtFreeze = (LOSS.remoteLogsDropped > 0) and frozenOutCalls or diskOutCount
 
         -- 1. 01_REMOTES_SPY_LUAU.json + 01b_REMOTES_RAW.jsonl (immutable) + 01_REMOTES_COMPACT.json
+        if not opts.backend then AP.setRunState("RUNNING", "EXPORT", "Export 1/4: Remotes & Source...") end
         local remotesSummary, starterLuau, actionMeta = buildRemoteSummaryAndStarter()
         local leanLogs = {}
         for i = 1, frozenLogsCount do
@@ -9630,6 +9660,7 @@ function AP.exportAll(opts)
             totalBytes = pass1Bytes, files = pass1Files,
         }, { role = "manifest", backend = opts.backend })
 
+        if not opts.backend then AP.setRunState("RUNNING", "EXPORT", "Export 2/4: Trace & Validation...") end
         validationReport = AP.validateExport({ backend = opts.backend, manifestPath = manRes.file, expectedOutCalls = expectedOutCallsAtFreeze, skipOrphanCheck = true })
         if validationReport and validationReport.traceAudit then
             pushFile(FS.writeJson("24_E2E_TRACE_RECONCILIATION.json", validationReport.traceAudit, { role = "e2e_trace_reconciliation", backend = opts.backend }))
@@ -9790,7 +9821,8 @@ function AP.exportAll(opts)
         validationReport = AP.validateExport({ backend = opts.backend, manifestPath = manRes.file, expectedOutCalls = expectedOutCallsAtFreeze })
         pushFile(FS.writeJson("21_EXPORT_VALIDATION.json", validationReport, { role = "export_validation", backend = opts.backend }))
 
-        -- V4.1.4 Adaptive AI/ Subfolder Export (GameProfile + Word-Boundary Net-Noise Filter + Aliased LogicSnippets + Error Logging)
+        if not opts.backend then AP.setRunState("RUNNING", "EXPORT", "Export 4/4: Packing AI/ folder...") end
+        -- V4.1.6 Adaptive AI/ Subfolder Export (GameProfile + Word-Boundary Net-Noise Filter + Aliased LogicSnippets + Error Logging)
         local okAiExp, errAiExp = pcall(function()
             local aiDir = (expDir ~= "") and (expDir .. "/AI") or ""
             if aiDir ~= "" and type(isfolder) == "function" and type(makefolder) == "function" then
@@ -10327,7 +10359,22 @@ function AP.exportAll(opts)
             }
 
             writeAiJson("00_AI_MASTER_BRIEF.json", masterBrief, "ai_master_brief")
-            logMsg("INFO", ("Exported AI/ V4.1.4 pack [%s | %d files]: %s"):format(
+            if not opts.skipZip and not opts.backend and type(readfile) == "function" then
+                local aiZipMap = {}
+                for _, afn in ipairs(packFilesOrdered) do
+                    local okAr, aTxt = pcall(readfile, aiPathFor(afn))
+                    if okAr and type(aTxt) == "string" and #aTxt > 0 then aiZipMap["AI/" .. afn] = aTxt end
+                end
+                if next(aiZipMap) ~= nil then
+                    local okAz, azBytes = pcall(ZIP.build, aiZipMap)
+                    if okAz and type(azBytes) == "string" and #azBytes > 0 then
+                        local azName = ("RUM_AI_%s_%s.zip"):format(tostring(AP.PLACE_ID), AP.SESSION_ID)
+                        local azFull = FS.placePathFor(azName)
+                        FS.writeVerified(azName, azBytes, { fullPath = azFull, role = "ai_zip_archive", noRedact = true, noTrack = true, keepForZip = false, fastWrite = true })
+                    end
+                end
+            end
+            logMsg("INFO", ("Exported AI/ V4.1.6 pack [%s | %d files]: %s"):format(
                 archetype, #packFilesOrdered, table.concat(exportedSizes, ", ")))
         end)
         if not okAiExp then
@@ -11284,7 +11331,7 @@ label(dragHandle, "RUM AUTO PRO", UDim2.fromOffset(26, 0), UDim2.fromOffset(112,
 local verPill = mk("TextLabel", dragHandle, {
     Position = UDim2.fromOffset(138, 10), Size = UDim2.fromOffset(92, 18),
     BackgroundColor3 = PAL.bgSurface, Font = Enum.Font.GothamBold, TextSize = 9,
-    TextColor3 = PAL.greenSoft, Text = "V4.1.4 OBSIDIAN", BorderSizePixel = 0,
+    TextColor3 = PAL.greenSoft, Text = "V4.1.6 OBSIDIAN", BorderSizePixel = 0,
 })
 rounded(verPill, 5); border(verPill)
 
@@ -11496,7 +11543,7 @@ pillRound(pill); border(pill)
 local pillScale = mk("UIScale", pill, { Scale = 1 })
 local dot = mk("Frame", pill, { Position = UDim2.fromOffset(9, 11), Size = UDim2.fromOffset(6, 6), BackgroundColor3 = PAL.greenSoft, BorderSizePixel = 0 })
 pillRound(dot)
-local miniLabel = label(pill, "V4.1.4 | 0%", UDim2.fromOffset(20, 0), UDim2.new(1, -24, 1, -2), 10, PAL.text, true)
+local miniLabel = label(pill, "V4.1.6 | 0%", UDim2.fromOffset(20, 0), UDim2.new(1, -24, 1, -2), 10, PAL.text, true)
 miniLabel.TextTruncate = Enum.TextTruncate.AtEnd
 local miniTrack = mk("Frame", pill, { Position = UDim2.new(0, 0, 1, -2), Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = PAL.bgSurfaceHov, BorderSizePixel = 0 })
 local miniFill = mk("Frame", miniTrack, { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = PAL.accentGreen, BorderSizePixel = 0 })
@@ -11614,7 +11661,7 @@ function Hub:SetProgress(pct, title, desc, badge, waiting)
     else
         progFill.BackgroundColor3 = PAL.accentGreen; miniFill.BackgroundColor3 = PAL.accentGreen
         badgeLbl.BackgroundColor3 = PAL.bgSurfaceHov; badgeLbl.TextColor3 = PAL.greenSoft; dot.BackgroundColor3 = PAL.greenSoft
-        miniLabel.Text = string.format("V4.1.4 | %d%%", pct)
+        miniLabel.Text = string.format("V4.1.6 | %d%%", pct)
     end
     local phase = AP.runState.phase
     if AP.runState.state == "RUNNING" and phase ~= "PLAYTEST" then
@@ -12230,9 +12277,9 @@ else
         local pN = (okZ and zc == 1 and 1 or 0) + (okH and 1 or 0) + (okS and 1 or 0)
         AP.lastSelfTestReport = { status = (pN == 3) and "SMOKE_PASS_3_OF_3" or "SMOKE_FAIL", executedAtUtc = U.utc(), total = AP.SELF_TEST_TOTAL, executed = 3, pass = pN, fail = 3 - pN, scope = "BOOT_SMOKE_ONLY", results = {} }
     end)
-    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V4.1.4 Obsidian.")
+    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V4.1.6 Obsidian.")
 end
-logMsg("INFO", ("RUM AutoPro x SCANxGPT V4.1.4 Obsidian ready! UI=%s | Exec=%s | Dir=%s"):format(
+logMsg("INFO", ("RUM AutoPro x SCANxGPT V4.1.6 Obsidian ready! UI=%s | Exec=%s | Dir=%s"):format(
     tostring(AP.UI_CONTAINER_KIND), tostring(AP.executorCaps and AP.executorCaps.executor or "?"), tostring(FS.ensureDir())))
 
 -- V3.9.8 Pre-Teleport auto-flush & Old Spill cleanup (keep latest 2)
