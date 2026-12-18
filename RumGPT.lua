@@ -1,20 +1,118 @@
 -- =====================================================================
--- RUM AUTO PRO x SCANxGemini V4.1.7 OBSIDIAN HUB
--- Core Engine: 4-Tier Remote Spy + Direct Hook + Lossless JSONL Spill
---              Fuzz / Binary-Search Burst / Precondition Learner / SOS
---              Source Decompiler + Data Modules + Live GC + World/UI Map
--- Changelog:
---   * V4.1.7: Folder-only Export (0 auto-ZIP) + smooth 0%->100% HUD progress bar with gentle 0.03s pacing per file
---   * V4.1.6: Ultra-light Export (pack ~50KB AI/ ZIP instead of 30MB full-ZIP OOM spike, skip 2x JSONDecode on giant source chunks, live HUD progress)
---   * V4.1.5: Anti-freeze Scan & Hash (yielding U.hashAsync for large files, cooperative yields in UI_MAP/SRC/GC/DATA_MOD, pause spy in AP.scanAll)
---   * V4.1.4: Anti-freeze Export (cooperative task.wait yields in JSONL/Validate/Snippets, fast chunked ZIP, pause spy during export)
---   * V4.1.3: Fix export-time trace race (ignore post-freeze seq > expectedOutCalls in E2E Trace audit)
---   * V4.1.2: Full spill drain before export readback, deduped ServerPush samples, synced CALLER: ALL HUD
---   * V4.1.1: Word-boundary noise filter, aliased Remote snippets, AI/ error log, captureAllCallers=true
---   * V4.1.0: Adaptive AI/ pack (GameProfile, ServerPush, Compact DataModules, +-15L Logic Snippets)
---   * V4.0.7: Passive noise filter, universal stat watcher, World GetAttributes(), LoopRole/failureReasons
---   * V3.5-4.0: Obsidian HUD, nested GC/Replica, equipment _sig diff, PKZIP export, 85 Self-Tests
---   * V2.x-3.4: E2E Trace Reconciliation, Catch-Up Checklist, 5-Pillar QA Summary, Safe UTF-8 JSON
+-- RUM AUTO PRO x SCANxGemini V4.1.1 OBSIDIAN UX (Word-Boundary Noise Filter, Aliased Remote Logic Snippets, Explicit AI/ Export Error Logging)
+-- Unified master build combining:
+--   * GPT V3.4 Standard Base: UTF-8 multi-byte safeJsonText, persisted UiSettings,
+--     generation-tracked UiTasks lifecycle, clean teardown report, buffer cleanup
+--   * V3.3 Core-First Engine: 5 Mandatory Core Pillars (ActionLogic, InputSchema,
+--     Preconditions, StateData, Outcome), 12-Field Function Knowledge Model,
+--     V9.15 Miners & Kaitun Live Intel, V11 Sequential JSONL/Mechanics/UI Flow, PKZIP
+--   * V3.5 Upgrades & Bugfixes: Nested Profile/Replica GC discovery, Equipment _sig
+--     before/after state diffing, Adaptive post-40 snapshots, Spill corrupt-line
+--     auto-repair, Explicit Fuzz/Burst confirmation ratios, Checkcaller diagnostics.
+-- Prior V3.2 / V3.3 changelog follows.
+-- Unified single-file scanner built on Auto Pro core + cherry-picked V9.15 & V11 Auto intelligence:
+--   * P0 Fixes (AP-P0-01..05): JSON sanitizer + field diagnostics, raw JSONL outcome lines,
+--     immutable spill snapshot + post-export rotation, post-audit Readiness sync, Handoff Gate
+--   * P1/P2 Fixes: honest Fuzz/Burst/LossLedger metrics, source/outcome/runtime separation,
+--     deduped Catch-Up Checklist (NEED_REEXPORT vs NEED_NEW_SAMPLE), persisted Self-Test report,
+--     English-only Mobile+PC HUD
+--   * V9.15 Cherry-Picks: Multi-Source Inventory (Backpack+Character+Folders+Attrs+GC),
+--     Kaitun Live Intel (nested Mob/Boss + Skill UI CD + Quest progress), 4 Data Miners
+--     (FailureMiner, TimingAnalyzer+ActionChains, EventClassifier, HotspotLearner),
+--     12-Field Function Knowledge Model (strict UNKNOWN on unproven fields)
+--   * V11 Cherry-Picks: Sequential JSONL Integrity Audit (seq gaps/dups/order/hook count),
+--     UI Flow Graph (standalone/overlay/replace) + Minigame Motion Sampler,
+--     Mechanics Math (proportional delta/arg, cooldown [lower,upper], DATA_MOD cross-checks)
+--
+-- NANG CAP V2.5 (2 UU TIEN CHINH + BANG CHUNG 5 TRU COT):
+--   * Priority 1 - Line-by-Line .jsonl Validator & Explicit READABLE_NO_HASH:
+--     AP.validateJsonlContent() kiem tra tung dong tep .jsonl ke ca khi khop hash;
+--     bao ten tep, so dong loi, khoang ban ghi con doc duoc (line/seq/eventId),
+--     luot gameplay bi anh huong (tu dong ha muc trace), va bao ro "da doc duoc, chua doi chieu hash"
+--     (READABLE_NO_HASH) neu tep thieu hash trong manifest.
+--   * Priority 2 - Actionable Playtest Catch-Up Checklist (25_PLAYTEST_CATCHUP_CHECKLIST.json):
+--     Tu dong sinh danh sach thao tac can choi bu tu du lieu da co (VD: Daily Claim da ghi "da nhan"
+--     -> can 1 luot con thuong; Equip Best da thay doi hinh sau -> can ghi truoc & sau trong cung luot),
+--     tach rieng muc redoDueToSaveOrTraceError khi mau truoc bi loi luu/trace/jsonl de biet ly do lam lai.
+--   * Unified 5-Pillar QA Summary Table (26_UNIFIED_QA_SUMMARY.json + dau tep 00_AI_READ_FIRST.md):
+--     Mot bang chung duy nhat gom Remote, Hook, Fuzz, Burst (Coalesce + RateTest + Offline Replay)
+--     va Gameplay (kem Catch-Up & Trace status).
+--   * Va them 2 self-test cu (#27, #29) cho ten domain Side_Daily_Claim + bo sung 4 test moi (#37..#40).
+--
+-- GIU NGUYEN NANG CAP V2.4:
+--   * P0-Boot & HUD Run-State Machine: 100% Pure ASCII (0 BOM/Unicode loi dong 1),
+--     phan biet ro 5 trang thai HUD: NO_SAMPLES / RUNNING / STOPPED / ERROR / COMPLETED.
+--   * P0-Granular Feature Verification: tach rieng tung chuc nang (Daily_Claim, Free_Reward,
+--     Offline_Reward, Index_Collection, Combat_Farm, Economy_Sell, ...). Reward claim yeu cau
+--     ca trang thai nhan thuong (claimStatus) VA phan thuong thuc nhan (actualRewardGain).
+--   * P1-Separate Source Coverage vs Outcome Confidence: tach han sourceCoveragePct (tim thay
+--     bao nhieu nguon) khoi outcomeVerificationPct + outcomeConfidence + evidenceLogRefs (eventId/seq).
+--   * P1-End-to-End Trace Reconciliation (AP.TraceAudit -> 24_E2E_TRACE_RECONCILIATION.json):
+--     doi soat eventId tu Hook -> Filter/Coalesce/LossLedger -> doc lai JSON/JSONL sau ghi;
+--     ha muc xac minh ngay neu mat su kien quan trong hoac mat doan phat thuong truoc khi ghi tep.
+--   * P1-Dedicated Fuzz & Burst Metrics + Offline Spill Replay Benchmark:
+--     tach ro captureBurstCoalesceMode (gop log) vs rateLimitBurstTest (kiem thu toc do),
+--     bao cao chi tiet Fuzz (chay/thanh cong/that bai/chua ket luan/bi dung + ly do),
+--     va phat lai log ngoai tuyen do input/readback/duplicate/out-of-order cua bo ghi.
+--
+-- GIU NGUYEN NANG CAP V2.3:
+--   * P0-1..5: Data Loss Ledger (0 mat du lieu am tham), Source Coverage Report,
+--              FS.writeVerified 3 trang thai (VERIFIED/WRITTEN_UNVERIFIED/FAILED),
+--              ActiveCallWindow tach VERIFIED vs CORRELATION, Export Folder + Clipboard + Validator
+--   * 12 Features: Persistent Source Registry (scripthash/bytecode/PlaceVersion), Feature Coverage,
+--              Action-State Evidence Graph, Missing Data Report, Multi-Session Merge,
+--              Dynamic UI Lifecycle, Inventory/Equipment History (chong mat hook khi respawn),
+--              World State History O(M), Module Data Safety Audit, Independent Export Validator,
+--              Runtime Performance Monitor (FPS/RAM/Hook/Snapshot/Decompile/Export)
+--   * Deep Gameplay Collection & Analysis (23_GAMEPLAY_ANALYSIS.json):
+--              Quet CollectionService Tags + Zones, phan loai 10 mien Gameplay CHINH (MAIN_CORE)
+--              vs PHU (SIDE_SUPPORT / META_UTILITY), Economy Faucet/Converter/Sink,
+--              Static Call-Site Discovery (phat hien tinh nang trong code chua choi),
+--              va sinh Recommended Auto/Kaitun Loop Blueprint (mainLoopSteps vs sidePeriodicTasks)
+--   * Va 10 loi V2.2: chong ro ri ncThreads khi FireServer/isIgnored loi, don sach SPY.stop(),
+--              resolveRemote quote-aware trong Starter/Kaitun, gioi han 150 nhan logFrame (0 leak GUI),
+--              bat respawn Character/Backpack trong REC.start(), phoi bay AP.Log/AP.AddConn/AP.UI
+--
+-- GIU NGUYEN NANG CAP V2.2:
+--   9.  Precondition-Aware Replay trong 09_AUTO_STARTER_TEMPLATE.lua (readStateKey dung chuan STATE.snapshot)
+--   10. Auto-Detect & Export 11_KAITUN_LOOP.lua (phan pha farm/sell/upgrade/claim/rebirth + kill-switch)
+--   11. Multi-Session Comparison (12_SESSION_SNAPSHOT.json + 12_SESSION_DIFF.json + SOS.compareSessions)
+--   12. AI-Friendly Compact Export (01_REMOTES_COMPACT.json + AP.exportCompact + nut COMPACT AI)
+--
+-- GIU NGUYEN NANG CAP V2.1:
+--   1. Autoexec boot guard (IsLoaded + 3 Heartbeat) & an UI an toan (gethui -> CoreGui -> PlayerGui)
+--   2. Bat LogService.MessageOut (F9 print/warn/error) -> noi vao Notices, Timeline & Precondition Learner
+--   3. Remote Blocklist & Ignorelist tich hop thang trong 4 tang hook SPY (0 xung dot hook)
+--   4. Read-only getupvalues trong UI Callbacks & Source Fallback (khong sua metatable/upvalue)
+--   5. Sua trung ten Instance cung cap trong SER.i2p & resolveRemote (:GetChildren()[idx])
+--   6. Bao cao Executor Capabilities (UNC/API) trong Manifest/README + ho tro fire* Prompt/Click/Touch
+--
+-- TICH HOP DAY DU:
+--   [A] THU THAP REMOTE TOAN DIEN (100% nang luc V9.14, 0 phinh rac):
+--       * Hook 4 tang (__namecall -> rawmetatable -> hookfunction method -> __index)
+--         + Direct method hook song song (bat ca ham tach roi, chong ghi trung)
+--       * Bat du 2 chieu + noi bo: FireServer, InvokeServer (+ return & latency),
+--         OnClientEvent, OnClientInvoke (tu heal callback tre moi 2s),
+--         BindableEvent & BindableFunction, Nil/Dynamic/GC Remote Wrappers
+--       * Tach SubCommand Router, giai ma Binary Buffer + Base64/Hex/JSON chain
+--       * Suy luan Schema & Role tham so (constant/enum/token/timestamp -> replayableExact)
+--       * Ghi tran dia JSONL khong mat du lieu (01b_REMOTES_RAW.jsonl) + 2 che do Burst
+--   [B] FULL AUTO-FUZZ + BURST + SOS CORPUS + PRECONDITION LEARNER:
+--       * Seed Corpus (SOS) luu theo PlaceId + PlaceVersion + hat giong tu Data Modules/Source
+--       * Fuzz theo Schema + Coverage-Guided + Bien/Sai kieu/Rong/NaN/Inf/Bang/Config Seed
+--       * Burst tim nguong safeRatePerSec bang Binary Search an toan (giam 20% safety margin)
+--       * Precondition Learner hoc nguong dieu kien Success vs Failure (VD: Coins >= 100)
+--       * Nut DUNG KHAN CAP (Emergency Stop) + bo loc an toan bo qua heartbeat/anti-cheat
+--   [C] 6 MAY HUT DU LIEU THUC CHIEN CHO AI:
+--       01_REMOTES_SPY_LUAU.json + 01b_REMOTES_RAW.jsonl
+--       02_SOURCE_CODE_P001..json (Decompile tich luy 100% + fallback getconstants/getprotos)
+--       03_GAME_DATA_MODULES.json (require() an toan bang Items/Pets/Quests/Shops/Zones)
+--       04_LIVE_STATE_AND_GC.json (Live State + on-demand getgc(true) & getsenv)
+--       05_WORLD_AUTO_MAP.json    (Vector3 NPC/Mob/Boss, Prompt, Click, TouchPad, Spawn)
+--       06_UI_AND_CALLBACKS.json  (Cay nut UI + getconnections() -> ham & hang so)
+--       07_PLAYTEST_TIMELINE.json (Chuoi nhan-qua: Bam UI/Prompt -> Remote -> Doi chi so)
+--       08_FUZZ_BURST_PRECONDITIONS.json (Toan bo ket qua Fuzz, Burst, Preconditions, SOS)
+--       09_AUTO_STARTER_TEMPLATE.lua + 10_BUNDLE_MANIFEST.json + 00_AI_READ_FIRST.md
 -- =====================================================================
 
 -- Autoexec boot guard: doi game load xong + 3 frame Heartbeat on dinh
@@ -98,7 +196,7 @@ do
 end
 
 local AP = {
-    VERSION = "4.1.7-obsidian-pro",
+    VERSION = "4.1.1-obsidian-pro",
     SELF_TEST_TOTAL = 85,
     PLACE_ID = game.PlaceId,
     UNIVERSE_ID = (function() local ok, v = pcall(function() return game.GameId end); return ok and tonumber(v) or 0 end)(),
@@ -343,24 +441,6 @@ function U.hash(s)
     end
     return string.format("%08x%08x", h1, h2)
 end
-function U.hashAsync(s, allowYield)
-    s = tostring(s or "")
-    if not allowYield or #s <= 65536 or type(task) ~= "table" or type(task.wait) ~= "function" then
-        return U.hash(s)
-    end
-    local h1, h2 = 2166136261, 84696351
-    local lastY = os.clock()
-    for i = 1, #s do
-        local b = string.byte(s, i)
-        h1 = bit32.bxor(h1, b); h1 = (bit32.lshift(h1, 24) + h1 * 403) % 4294967296
-        h2 = bit32.bxor(h2, b); h2 = (bit32.lshift(h2, 24) + h2 * 403) % 4294967296
-        if i % 65536 == 0 and (os.clock() - lastY) >= 0.010 then
-            task.wait()
-            lastY = os.clock()
-        end
-    end
-    return string.format("%08x%08x", h1, h2)
-end
 
 U._pathCache = setmetatable({}, { __mode = "k" })
 U._pathWatched = setmetatable({}, { __mode = "k" })
@@ -582,25 +662,18 @@ function FS.writeVerified(filename, text, opts)
                 if not okA then okW = false; errW = errA; break end
                 pos = pos + CH
                 chunksDone = chunksDone + 1
-                local yieldEvery = opts.fastWrite and 2 or 4
-                if chunksDone % yieldEvery == 0 and type(task) == "table" and type(task.wait) == "function" then pcall(task.wait) end
+                if chunksDone % 4 == 0 and type(task) == "table" and type(task.wait) == "function" then pcall(task.wait) end
             end
         end
     end
     if not okW then
         return { file = fullPath, name = filename, role = opts.role or "data", status = "FAILED", verifyMethod = "write_error", error = tostring(errW), bytes = #text }
     end
-    if opts.fastWrite then
-        local recFast = { file = fullPath, name = filename, role = opts.role or "data", status = "WRITTEN_UNVERIFIED", verifyMethod = "fast_chunked_write", bytes = #text }
-        if not opts.noTrack then FS.filesWritten[filename] = recFast end
-        return recFast
-    end
-    local canYHash = (backend == nil)
-    local hashStr = U.hashAsync(text, canYHash)
+    local hashStr = U.hash(text)
     local status, verifyMethod = "WRITTEN_UNVERIFIED", "no_reader"
     if type(readFn) == "function" then
         local okR, back = pcall(readFn, fullPath)
-        if not okR or type(back) ~= "string" or #back ~= #text or U.hashAsync(back, canYHash) ~= hashStr then
+        if not okR or type(back) ~= "string" or #back ~= #text or U.hash(back) ~= hashStr then
             return { file = fullPath, name = filename, role = opts.role or "data", status = "FAILED", verifyMethod = "readback_hash", error = "readback_mismatch", bytes = #text, hash = hashStr }
         end
         status, verifyMethod = "VERIFIED", "readback_hash"
@@ -783,15 +856,7 @@ function FS.newSpill(filePath, opts)
         return true
     end
     function sp.freezeAndRotate(nextLivePath)
-        local targetDrain = sp.pending()
-        local drained, drainGuard = 0, 0
-        while sp.pending() > 0 and drained < targetDrain and drainGuard < 20 do
-            drainGuard = drainGuard + 1
-            local flushed = sp.flush(12, true)
-            if flushed == 0 then break end
-            drained = drained + flushed
-            if type(task) == "table" and type(task.wait) == "function" then pcall(task.wait) end
-        end
+        sp.flush(40)
         local frozenFile = sp.file
         local frozenStats = {
             enabled = sp.enabled, file = sp.file, written = sp.written,
@@ -1203,10 +1268,7 @@ function TRACE.reconcileWithReadback(spyDoc, jsonlContent, opts)
     local jsonlSet, jsonlOutcomeMap = {}, {}
     local jsonlCount = 0
     if type(jsonlContent) == "string" and #jsonlContent > 0 then
-        local trYieldCnt, trCanWait = 0, (not opts.backend and type(task) == "table" and type(task.wait) == "function")
         for line in jsonlContent:gmatch("[^\r\n]+") do
-            trYieldCnt = trYieldCnt + 1
-            if trCanWait and trYieldCnt % 400 == 0 then task.wait() end
             local dec = U.jdec(line)
             if type(dec) == "table" then
                 local eid = dec.eid or (dec.seq and ("EV_%06d"):format(tonumber(dec.seq) or 0))
@@ -1228,11 +1290,9 @@ function TRACE.reconcileWithReadback(spyDoc, jsonlContent, opts)
     local perEventStatus = {}
     table.clear(TRACE.downgradedEvents)
 
-    local maxSeqCutoff = tonumber(opts.expectedOutCalls)
     for _, eid in ipairs(TRACE.order) do
         local rec = TRACE.events[eid]
-        local afterFreeze = (maxSeqCutoff ~= nil and type(rec) == "table" and type(rec.seq) == "number" and rec.seq > maxSeqCutoff)
-        if rec and rec.critical and not afterFreeze then
+        if rec and rec.critical then
             criticalChecked = criticalChecked + 1
             local inJson = jsonMap[eid]
             local inJsonl = (jsonlSet[eid] == true)
@@ -1428,11 +1488,6 @@ end
 -- V3.9.5: Real-Time Playtest Progress & Action Lock-In Indicator (0% -> 100%)
 AP.playtestProgress = { pct = 0, stage = "IDLE", waitingAction = nil, lastResult = nil, updatedAt = 0 }
 local onPlaytestProgressUi = nil
-local onExportProgressUi = nil
-function AP.setExportProgress(pct, detail)
-    pct = math.max(0, math.min(100, math.floor(tonumber(pct) or 0)))
-    if onExportProgressUi then pcall(onExportProgressUi, pct, tostring(detail or "")) end
-end
 
 function AP.computePlaytestProgress(opts)
     opts = opts or {}
@@ -2684,7 +2739,7 @@ local SPY = {
     fuzzBusy = false, -- suppresses spy re-logging during active Fuzz/Burst probes
     blockedRemotes = {}, -- [nameOrFullPath] = true -> chan khong cho gui len server
     ignoredRemotes = {}, -- [nameOrFullPath] = true -> cho chay binh thuong nhung bo qua ghi log
-    captureAllCallers = true, -- enabled by default to also capture remotes fired by external scripts
+    captureAllCallers = false, -- set true if executor checkcaller() misclassifies game threads
     stats = {
         outCalls = 0, directCalls = 0, directSkippedDup = 0, inEvents = 0,
         clientInvokes = 0, bindableEvents = 0, returnsCaptured = 0,
@@ -3229,18 +3284,7 @@ local function recordIncoming(inst, cls, methodLabel, argsPack, retPack)
         if #SPY.incoming > SPY.maxIncoming then table.remove(SPY.incoming, 1); LOSS.record("incomingDropped", "maxIncoming_cap", 1) end
         local r = getRemoteStat(cPath, luauPath, cls, methodLabel, inst)
         r.eventsIn = r.eventsIn + 1
-        if #r.sampleIncoming < 6 then
-            local sigKey = tostring(methodLabel) .. "|" .. tostring(subCmd or "") .. "|" .. tostring(cloned.n)
-            local dupSig = false
-            for _, si0 in ipairs(r.sampleIncoming) do
-                if (tostring(si0.method) .. "|" .. tostring(si0.subCommand or "") .. "|" .. tostring(si0.argsN)) == sigKey then
-                    dupSig = true; break
-                end
-            end
-            if not dupSig then
-                r.sampleIncoming[#r.sampleIncoming + 1] = { method = methodLabel, subCommand = subCmd, argsN = cloned.n, argsLuau = argsLuau, returnLuau = retLuau, t = tRel }
-            end
-        end
+        if #r.sampleIncoming < 6 then r.sampleIncoming[#r.sampleIncoming + 1] = { method = methodLabel, subCommand = subCmd, argsN = cloned.n, argsLuau = argsLuau, returnLuau = retLuau, t = tRel } end
         if SPY.spill and SPY.spill.enabled then
             SPY.spill.push({ k = "in", t = tRel, m = methodLabel, r = cPath, sub = subCmd, n = cloned.n, a = argsLuau, ret = retLuau })
         end
@@ -5371,7 +5415,7 @@ function SRC.scanAll(progressCb)
                 end
             end
         end
-        task.wait()
+        if i % 4 == 0 then task.wait() end
     end
 
     local startRem = stopIdx or (limit + 1)
@@ -5557,7 +5601,7 @@ function DATA_MOD.scanAll(progressCb)
             end
         end
         DATA_MOD.safetyAudit.modules[#DATA_MOD.safetyAudit.modules + 1] = auditRec
-        if i % 2 == 0 then task.wait() end
+        if i % 8 == 0 then task.wait() end
     end
     local unextractedGaps = {}
     for _, mRec in ipairs(DATA_MOD.safetyAudit.modules) do
@@ -5692,7 +5736,7 @@ function GC_SCAN.scanNow()
                         end
                     end
                 end
-                    if i % 400 == 0 then task.wait() end
+                    if i % 800 == 0 then task.wait() end
                 end
                 if #gcTables > 0 or #gcRemotes > 0 then break end
                 if gcAttempt == 1 then task.wait(0.15) end
@@ -6045,14 +6089,10 @@ function UI_MAP.scanNow()
     local ownUi = AP.uiRoot or playerGui:FindFirstChild("RUM_AutoPro_V3_UI") or playerGui:FindFirstChild("RUM_AutoPro_V2_5_M_UI") or playerGui:FindFirstChild("RUM_AutoPro_V2_5_UI")
     local hasGetConn = (type(getconnections) == "function")
     local getConst = (type(debug) == "table" and type(debug.getconstants) == "function") and debug.getconstants or ((type(getconstants) == "function") and getconstants or nil)
-    local uiLastY = os.clock()
     for _, sg in ipairs(playerGui:GetChildren()) do
-        if AP.closed then break end
         if sg ~= ownUi and sg:IsA("LayerCollector") then
             local btnCnt = 0
-            for dIdx, d in ipairs(sg:GetDescendants()) do
-                if AP.closed then break end
-                if dIdx % 250 == 0 or (os.clock() - uiLastY) >= 0.012 then task.wait(); uiLastY = os.clock() end
+            for _, d in ipairs(sg:GetDescendants()) do
                 if d:IsA("GuiButton") then
                     btnCnt = btnCnt + 1
                     if #buttons < 350 then
@@ -6448,9 +6488,7 @@ function AP.validateJsonlContent(fileName, content, opts)
     local seenOutSeq, outDups, outOrderViolations, prevOutSeq, uniqOutSeq = {}, 0, 0, nil, 0
     local minOutSeq, maxOutSeq = nil, nil
 
-    local vjCanWait = (not opts.backend and type(task) == "table" and type(task.wait) == "function")
     for lnIdx, rawLine in ipairs(lines) do
-        if vjCanWait and lnIdx % 400 == 0 then task.wait() end
         local dec = U.jdec(rawLine)
         if type(dec) == "table" then
             validLines = validLines + 1
@@ -6648,9 +6686,7 @@ function AP.validateExport(opts)
 
     local spyDocReadback, jsonlReadback = nil, nil
     report.totalFiles = #manifest.files
-    local veCanWait = (not opts.backend and type(task) == "table" and type(task.wait) == "function")
-    for fIdx, f in ipairs(manifest.files) do
-        if veCanWait and fIdx > 1 then task.wait() end
+    for _, f in ipairs(manifest.files) do
         local fPath = f.file or FS.pathFor(f.name)
         local bn = normName(fPath)
         expectedNorm[bn] = true
@@ -6665,14 +6701,13 @@ function AP.validateExport(opts)
                 report.fileStatuses[#report.fileStatuses + 1] = { file = f.name, status = "UNREADABLE" }
             else
                 local hasHash = (type(f.hash) == "string" and #f.hash > 0)
-                local hOk = (not hasHash) or (U.hashAsync(content, veCanWait) == f.hash)
+                local hOk = (not hasHash) or (U.hash(content) == f.hash)
                 local lowerName = tostring(f.name or bn):lower()
                 local isJson = (lowerName:sub(-5) == ".json")
                 local isJsonl = (lowerName:sub(-6) == ".jsonl") or (lowerName:sub(-7) == ".ndjson")
 
-                local isGiantSrc = (not opts.backend and isJson and #content > 500000 and bn:sub(1, 16) == "02_SOURCE_CODE_P")
-                local decJson = (isJson and not isGiantSrc) and U.jdec(content) or nil
-                local jOk = (not isJson) or (decJson ~= nil) or (isGiantSrc and content:sub(1, 1) == "{" and content:sub(-1) == "}")
+                local decJson = isJson and U.jdec(content) or nil
+                local jOk = (not isJson) or (decJson ~= nil)
                 local jsonlRep = nil
                 if isJsonl then
                     jsonlRep = AP.validateJsonlContent(f.name or bn, content, opts)
@@ -8899,8 +8934,6 @@ end
 function AP.scanAll(progressCb)
     if AP.busy then return false, "busy" end
     AP.busy = true
-    local prevFuzzBusy = SPY.fuzzBusy
-    SPY.fuzzBusy = true
     local ok, err = pcall(function()
         if not SPY.enabled then SPY.start() end
         pcall(SPY.discoverAndAttachAll)
@@ -8915,7 +8948,6 @@ function AP.scanAll(progressCb)
         UI_MAP.scanNow()
         if AP.KaitunIntel then pcall(AP.KaitunIntel.scanNow) end
     end)
-    SPY.fuzzBusy = prevFuzzBusy
     AP.busy = false
     if not ok then logMsg("ERROR", "ScanAll loi: " .. tostring(err)); return false, tostring(err) end
     logMsg("INFO", "QUET XONG! Co the bam '3. FUZZ + BURST' hoac '4. XUAT FOLDER AI'.")
@@ -9401,7 +9433,7 @@ function AP.exportAll(opts)
     local tExp0 = os.clock()
     FS.filesWritten = {}
     FS._zipEntries = nil
-    if not opts.skipZip and opts.backend ~= nil then FS._zipEntries = {} end
+    if not opts.skipZip then FS._zipEntries = {} end
     AP.encodingAudit = {}
     local writtenList, verifiedCnt, unverifiedCnt, failedCnt = {}, 0, 0, 0
     local function pushFile(res)
@@ -9409,17 +9441,8 @@ function AP.exportAll(opts)
         if res.status == "VERIFIED" then verifiedCnt = verifiedCnt + 1
         elseif res.status == "WRITTEN_UNVERIFIED" then unverifiedCnt = unverifiedCnt + 1
         else failedCnt = failedCnt + 1 end
-        if not opts.backend then
-            local pct = math.min(86, 6 + math.floor((#writtenList / 38) * 80))
-            local shortNm = tostring(res.name or "file"):match("([^/]+)$") or "file"
-            AP.setExportProgress(pct, ("Export %d%%: %s"):format(pct, shortNm))
-            if type(task) == "table" and type(task.wait) == "function" then task.wait(0.03) end
-        end
     end
-    if not opts.backend then AP.setExportProgress(2, "Export 2%: Dang dong bang & chuan bi du lieu...") end
 
-    local prevFuzzBusy = SPY.fuzzBusy
-    if not opts.backend then SPY.fuzzBusy = true end
     local validationReport = nil
     local okExp, errExp = pcall(function()
         -- 1. Run missing scans BEFORE freezing snapshot so new remotes fired during scan never desync counts
@@ -9459,10 +9482,7 @@ function AP.exportAll(opts)
         local diskOutCount, corruptSpillRepaired = 0, 0
         if #rawSnapshotText > 0 then
             local cleanSpillLines = {}
-            local spLineN, spCanWait = 0, (not opts.backend and type(task) == "table" and type(task.wait) == "function")
             for line in rawSnapshotText:gmatch("[^\r\n]+") do
-                spLineN = spLineN + 1
-                if spCanWait and spLineN % 400 == 0 then task.wait() end
                 local dec = U.jdec(line)
                 if type(dec) == "table" then
                     cleanSpillLines[#cleanSpillLines + 1] = line
@@ -9510,7 +9530,6 @@ function AP.exportAll(opts)
         local expectedOutCallsAtFreeze = (LOSS.remoteLogsDropped > 0) and frozenOutCalls or diskOutCount
 
         -- 1. 01_REMOTES_SPY_LUAU.json + 01b_REMOTES_RAW.jsonl (immutable) + 01_REMOTES_COMPACT.json
-        if not opts.backend then AP.setExportProgress(5, "Export 5%: Dang ghi Remotes & Source...") end
         local remotesSummary, starterLuau, actionMeta = buildRemoteSummaryAndStarter()
         local leanLogs = {}
         for i = 1, frozenLogsCount do
@@ -9672,7 +9691,6 @@ function AP.exportAll(opts)
             totalBytes = pass1Bytes, files = pass1Files,
         }, { role = "manifest", backend = opts.backend })
 
-        if not opts.backend then AP.setExportProgress(88, "Export 88%: Dang doi soat Trace & Validation...") end
         validationReport = AP.validateExport({ backend = opts.backend, manifestPath = manRes.file, expectedOutCalls = expectedOutCallsAtFreeze, skipOrphanCheck = true })
         if validationReport and validationReport.traceAudit then
             pushFile(FS.writeJson("24_E2E_TRACE_RECONCILIATION.json", validationReport.traceAudit, { role = "e2e_trace_reconciliation", backend = opts.backend }))
@@ -9833,8 +9851,7 @@ function AP.exportAll(opts)
         validationReport = AP.validateExport({ backend = opts.backend, manifestPath = manRes.file, expectedOutCalls = expectedOutCallsAtFreeze })
         pushFile(FS.writeJson("21_EXPORT_VALIDATION.json", validationReport, { role = "export_validation", backend = opts.backend }))
 
-        if not opts.backend then AP.setExportProgress(94, "Export 94%: Dang xuat thu muc AI/...") end
-        -- V4.1.7 Adaptive AI/ Subfolder Export (GameProfile + Word-Boundary Net-Noise Filter + Aliased LogicSnippets + Error Logging)
+        -- V4.1.1 Adaptive AI/ Subfolder Export (GameProfile + Word-Boundary Net-Noise Filter + Aliased LogicSnippets + Error Logging)
         local okAiExp, errAiExp = pcall(function()
             local aiDir = (expDir ~= "") and (expDir .. "/AI") or ""
             if aiDir ~= "" and type(isfolder) == "function" and type(makefolder) == "function" then
@@ -10219,14 +10236,7 @@ function AP.exportAll(opts)
                 end
                 local snippetsByRemote, curBytes, totalSnips = {}, 0, 0
                 local seenScriptHash = {}
-                local snipScanN, snipLastY = 0, os.clock()
-                local snipCanWait = (not opts.backend and type(task) == "table" and type(task.wait) == "function")
                 for _, sc in pairs(SRC.codeMap) do
-                    snipScanN = snipScanN + 1
-                    if snipCanWait and (snipScanN % 12 == 0 or (os.clock() - snipLastY) >= 0.012) then
-                        task.wait()
-                        snipLastY = os.clock()
-                    end
                     if curBytes >= 38000 or totalSnips >= 24 then break end
                     if type(sc) == "table" and type(sc.text) == "string" and #sc.text > 0 then
                         local sh = sc.hash or U.hash(sc.text)
@@ -10371,8 +10381,7 @@ function AP.exportAll(opts)
             }
 
             writeAiJson("00_AI_MASTER_BRIEF.json", masterBrief, "ai_master_brief")
-            if not opts.backend then AP.setExportProgress(100, "Export 100%: Hoan tat!") end
-            logMsg("INFO", ("Exported AI/ V4.1.7 pack [%s | %d files]: %s"):format(
+            logMsg("INFO", ("Exported AI/ V4.1.1 pack [%s | %d files]: %s"):format(
                 archetype, #packFilesOrdered, table.concat(exportedSizes, ", ")))
         end)
         if not okAiExp then
@@ -10381,14 +10390,11 @@ function AP.exportAll(opts)
 
         -- V3.2 Real PKZIP Store + CRC32 Archive (written in Place folder right beside session folder, 0 SRC_CACHE bloat!)
         if not opts.skipZip and FS._zipEntries and next(FS._zipEntries) ~= nil then
-            local zipEntriesRef = FS._zipEntries
-            FS._zipEntries = nil
-            local okZ, zipBytes, zipCount = pcall(ZIP.build, zipEntriesRef)
-            zipEntriesRef = nil
+            local okZ, zipBytes, zipCount = pcall(ZIP.build, FS._zipEntries)
             if okZ and type(zipBytes) == "string" and #zipBytes > 0 then
                 local zipName = ("RUM_AutoPro_%s_%s.zip"):format(tostring(AP.PLACE_ID), AP.SESSION_ID)
                 local zipFull = FS.placePathFor(zipName)
-                local zRes = FS.writeVerified(zipName, zipBytes, { fullPath = zipFull, role = "zip_archive", noRedact = true, noTrack = true, keepForZip = false, fastWrite = true, backend = opts.backend })
+                local zRes = FS.writeVerified(zipName, zipBytes, { fullPath = zipFull, role = "zip_archive", noRedact = true, noTrack = true, keepForZip = false, backend = opts.backend })
                 if zRes.status ~= "FAILED" then
                     logMsg("INFO", ("Packed real ZIP: %s (%d files, %.1f KB)"):format(zipFull, zipCount or 0, #zipBytes / 1024))
                 end
@@ -10397,7 +10403,6 @@ function AP.exportAll(opts)
         FS._zipEntries = nil
     end)
 
-    if not opts.backend then SPY.fuzzBusy = prevFuzzBusy end
     FS._zipEntries = nil -- release export-only buffer on success AND exception
     AP.busy = false
     if not okExp then logMsg("ERROR", "Export loi: " .. tostring(errExp)); return false, tostring(errExp), nil, nil end
@@ -11329,7 +11334,7 @@ label(dragHandle, "RUM AUTO PRO", UDim2.fromOffset(26, 0), UDim2.fromOffset(112,
 local verPill = mk("TextLabel", dragHandle, {
     Position = UDim2.fromOffset(138, 10), Size = UDim2.fromOffset(92, 18),
     BackgroundColor3 = PAL.bgSurface, Font = Enum.Font.GothamBold, TextSize = 9,
-    TextColor3 = PAL.greenSoft, Text = "V4.1.7 OBSIDIAN", BorderSizePixel = 0,
+    TextColor3 = PAL.greenSoft, Text = "V4.1.1 OBSIDIAN", BorderSizePixel = 0,
 })
 rounded(verPill, 5); border(verPill)
 
@@ -11498,13 +11503,12 @@ local testBtn = mk("TextButton", logTop, {
     TextSize = 9, Text = "TEST " .. tostring(AP.SELF_TEST_TOTAL), BorderSizePixel = 0, AutoButtonColor = false,
 })
 rounded(testBtn, 5); border(testBtn, PAL.stroke)
-local initAllCallers = (AP.Spy and AP.Spy.captureAllCallers == true)
 local callerBtn = mk("TextButton", logTop, {
     AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -136, 0, 0), Size = UDim2.fromOffset(82, 20),
-    BackgroundColor3 = PAL.bgSurface, TextColor3 = initAllCallers and PAL.amberSoft or PAL.textSub, Font = Enum.Font.GothamBold,
-    TextSize = 9, Text = initAllCallers and "CALLER: ALL" or "CALLER: GAME", BorderSizePixel = 0, AutoButtonColor = false,
+    BackgroundColor3 = PAL.bgSurface, TextColor3 = PAL.textSub, Font = Enum.Font.GothamBold,
+    TextSize = 9, Text = "CALLER: GAME", BorderSizePixel = 0, AutoButtonColor = false,
 })
-rounded(callerBtn, 5); local callerStroke = border(callerBtn, initAllCallers and PAL.amberStroke or PAL.stroke)
+rounded(callerBtn, 5); local callerStroke = border(callerBtn, PAL.stroke)
 addConn(callerBtn.Activated, function()
     local on = AP.setCaptureAllCallers(not (AP.Spy and AP.Spy.captureAllCallers))
     callerBtn.Text = on and "CALLER: ALL" or "CALLER: GAME"
@@ -11541,7 +11545,7 @@ pillRound(pill); border(pill)
 local pillScale = mk("UIScale", pill, { Scale = 1 })
 local dot = mk("Frame", pill, { Position = UDim2.fromOffset(9, 11), Size = UDim2.fromOffset(6, 6), BackgroundColor3 = PAL.greenSoft, BorderSizePixel = 0 })
 pillRound(dot)
-local miniLabel = label(pill, "V4.1.7 | 0%", UDim2.fromOffset(20, 0), UDim2.new(1, -24, 1, -2), 10, PAL.text, true)
+local miniLabel = label(pill, "V4.1.1 | 0%", UDim2.fromOffset(20, 0), UDim2.new(1, -24, 1, -2), 10, PAL.text, true)
 miniLabel.TextTruncate = Enum.TextTruncate.AtEnd
 local miniTrack = mk("Frame", pill, { Position = UDim2.new(0, 0, 1, -2), Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = PAL.bgSurfaceHov, BorderSizePixel = 0 })
 local miniFill = mk("Frame", miniTrack, { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = PAL.accentGreen, BorderSizePixel = 0 })
@@ -11659,7 +11663,7 @@ function Hub:SetProgress(pct, title, desc, badge, waiting)
     else
         progFill.BackgroundColor3 = PAL.accentGreen; miniFill.BackgroundColor3 = PAL.accentGreen
         badgeLbl.BackgroundColor3 = PAL.bgSurfaceHov; badgeLbl.TextColor3 = PAL.greenSoft; dot.BackgroundColor3 = PAL.greenSoft
-        miniLabel.Text = string.format("V4.1.7 | %d%%", pct)
+        miniLabel.Text = string.format("V4.1.1 | %d%%", pct)
     end
     local phase = AP.runState.phase
     if AP.runState.state == "RUNNING" and phase ~= "PLAYTEST" then
@@ -11811,13 +11815,6 @@ onPlaytestProgressUi = function(pg)
     elseif pg.stage == "DONE" then Hub:SetProgress(pg.pct, nil, tostring(pg.outcomeTag or "OBSERVED") .. " / " .. tostring(pg.actionLabel), "REC", false)
     else Hub:SetProgress(pg.pct, nil, pg.nextHint, REC.active and "REC" or "READY", false) end
 end
-onExportProgressUi = function(pct, detail)
-    if AP.closed then return end
-    Hub:SetProgress(pct, nil, detail ~= "" and detail or ("Exporting " .. tostring(pct) .. "%..."), pct < 100 and "EXP" or "DONE", pct < 100)
-    if cards and cards.exp and cards.exp.title then
-        cards.exp.title.Text = (pct < 100) and ("EXPORT " .. tostring(pct) .. "%") or "4. EXPORT Pack"
-    end
-end
 
 addConn(minBtn.Activated, function() main.Visible = false; pill.Visible = true end)
 
@@ -11834,7 +11831,7 @@ function AP.cleanup()
         AP.uiCleanupReport[key] = AP.uiCleanupReport[key] + 1
     end
     table.clear(AP.connections)
-    onLogUi = nil; onRunStateUi = nil; onPlaytestProgressUi = nil; onExportProgressUi = nil
+    onLogUi = nil; onRunStateUi = nil; onPlaytestProgressUi = nil
     if AP.State then AP.State._hudCache = nil; AP.State._hudCacheSeen = nil; AP.State._hudCacheReady = false end
     AP.pendingPlaytestProgress = nil; AP.pendingCaptureUi = nil
     local ok = pcall(function() sg:Destroy() end)
@@ -12282,9 +12279,9 @@ else
         local pN = (okZ and zc == 1 and 1 or 0) + (okH and 1 or 0) + (okS and 1 or 0)
         AP.lastSelfTestReport = { status = (pN == 3) and "SMOKE_PASS_3_OF_3" or "SMOKE_FAIL", executedAtUtc = U.utc(), total = AP.SELF_TEST_TOTAL, executed = 3, pass = pN, fail = 3 - pN, scope = "BOOT_SMOKE_ONLY", results = {} }
     end)
-    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V4.1.7 Obsidian.")
+    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V4.1.1 Obsidian.")
 end
-logMsg("INFO", ("RUM AutoPro x SCANxGPT V4.1.7 Obsidian ready! UI=%s | Exec=%s | Dir=%s"):format(
+logMsg("INFO", ("RUM AutoPro x SCANxGPT V4.1.1 Obsidian ready! UI=%s | Exec=%s | Dir=%s"):format(
     tostring(AP.UI_CONTAINER_KIND), tostring(AP.executorCaps and AP.executorCaps.executor or "?"), tostring(FS.ensureDir())))
 
 -- V3.9.8 Pre-Teleport auto-flush & Old Spill cleanup (keep latest 2)
