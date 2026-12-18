@@ -1,9 +1,10 @@
 -- =====================================================================
--- RUM AUTO PRO x SCANxGemini V4.1.6 OBSIDIAN HUB
+-- RUM AUTO PRO x SCANxGemini V4.1.7 OBSIDIAN HUB
 -- Core Engine: 4-Tier Remote Spy + Direct Hook + Lossless JSONL Spill
 --              Fuzz / Binary-Search Burst / Precondition Learner / SOS
 --              Source Decompiler + Data Modules + Live GC + World/UI Map
 -- Changelog:
+--   * V4.1.7: Folder-only Export (0 auto-ZIP) + smooth 0%->100% HUD progress bar with gentle 0.03s pacing per file
 --   * V4.1.6: Ultra-light Export (pack ~50KB AI/ ZIP instead of 30MB full-ZIP OOM spike, skip 2x JSONDecode on giant source chunks, live HUD progress)
 --   * V4.1.5: Anti-freeze Scan & Hash (yielding U.hashAsync for large files, cooperative yields in UI_MAP/SRC/GC/DATA_MOD, pause spy in AP.scanAll)
 --   * V4.1.4: Anti-freeze Export (cooperative task.wait yields in JSONL/Validate/Snippets, fast chunked ZIP, pause spy during export)
@@ -97,7 +98,7 @@ do
 end
 
 local AP = {
-    VERSION = "4.1.6-obsidian-pro",
+    VERSION = "4.1.7-obsidian-pro",
     SELF_TEST_TOTAL = 85,
     PLACE_ID = game.PlaceId,
     UNIVERSE_ID = (function() local ok, v = pcall(function() return game.GameId end); return ok and tonumber(v) or 0 end)(),
@@ -1427,6 +1428,11 @@ end
 -- V3.9.5: Real-Time Playtest Progress & Action Lock-In Indicator (0% -> 100%)
 AP.playtestProgress = { pct = 0, stage = "IDLE", waitingAction = nil, lastResult = nil, updatedAt = 0 }
 local onPlaytestProgressUi = nil
+local onExportProgressUi = nil
+function AP.setExportProgress(pct, detail)
+    pct = math.max(0, math.min(100, math.floor(tonumber(pct) or 0)))
+    if onExportProgressUi then pcall(onExportProgressUi, pct, tostring(detail or "")) end
+end
 
 function AP.computePlaytestProgress(opts)
     opts = opts or {}
@@ -9395,7 +9401,7 @@ function AP.exportAll(opts)
     local tExp0 = os.clock()
     FS.filesWritten = {}
     FS._zipEntries = nil
-    if not opts.skipZip and (opts.backend ~= nil or opts.fullZip == true) then FS._zipEntries = {} end
+    if not opts.skipZip and opts.backend ~= nil then FS._zipEntries = {} end
     AP.encodingAudit = {}
     local writtenList, verifiedCnt, unverifiedCnt, failedCnt = {}, 0, 0, 0
     local function pushFile(res)
@@ -9403,8 +9409,14 @@ function AP.exportAll(opts)
         if res.status == "VERIFIED" then verifiedCnt = verifiedCnt + 1
         elseif res.status == "WRITTEN_UNVERIFIED" then unverifiedCnt = unverifiedCnt + 1
         else failedCnt = failedCnt + 1 end
-        if not opts.backend and type(task) == "table" and type(task.wait) == "function" then task.wait() end
+        if not opts.backend then
+            local pct = math.min(86, 6 + math.floor((#writtenList / 38) * 80))
+            local shortNm = tostring(res.name or "file"):match("([^/]+)$") or "file"
+            AP.setExportProgress(pct, ("Export %d%%: %s"):format(pct, shortNm))
+            if type(task) == "table" and type(task.wait) == "function" then task.wait(0.03) end
+        end
     end
+    if not opts.backend then AP.setExportProgress(2, "Export 2%: Dang dong bang & chuan bi du lieu...") end
 
     local prevFuzzBusy = SPY.fuzzBusy
     if not opts.backend then SPY.fuzzBusy = true end
@@ -9498,7 +9510,7 @@ function AP.exportAll(opts)
         local expectedOutCallsAtFreeze = (LOSS.remoteLogsDropped > 0) and frozenOutCalls or diskOutCount
 
         -- 1. 01_REMOTES_SPY_LUAU.json + 01b_REMOTES_RAW.jsonl (immutable) + 01_REMOTES_COMPACT.json
-        if not opts.backend then AP.setRunState("RUNNING", "EXPORT", "Export 1/4: Remotes & Source...") end
+        if not opts.backend then AP.setExportProgress(5, "Export 5%: Dang ghi Remotes & Source...") end
         local remotesSummary, starterLuau, actionMeta = buildRemoteSummaryAndStarter()
         local leanLogs = {}
         for i = 1, frozenLogsCount do
@@ -9660,7 +9672,7 @@ function AP.exportAll(opts)
             totalBytes = pass1Bytes, files = pass1Files,
         }, { role = "manifest", backend = opts.backend })
 
-        if not opts.backend then AP.setRunState("RUNNING", "EXPORT", "Export 2/4: Trace & Validation...") end
+        if not opts.backend then AP.setExportProgress(88, "Export 88%: Dang doi soat Trace & Validation...") end
         validationReport = AP.validateExport({ backend = opts.backend, manifestPath = manRes.file, expectedOutCalls = expectedOutCallsAtFreeze, skipOrphanCheck = true })
         if validationReport and validationReport.traceAudit then
             pushFile(FS.writeJson("24_E2E_TRACE_RECONCILIATION.json", validationReport.traceAudit, { role = "e2e_trace_reconciliation", backend = opts.backend }))
@@ -9821,8 +9833,8 @@ function AP.exportAll(opts)
         validationReport = AP.validateExport({ backend = opts.backend, manifestPath = manRes.file, expectedOutCalls = expectedOutCallsAtFreeze })
         pushFile(FS.writeJson("21_EXPORT_VALIDATION.json", validationReport, { role = "export_validation", backend = opts.backend }))
 
-        if not opts.backend then AP.setRunState("RUNNING", "EXPORT", "Export 4/4: Packing AI/ folder...") end
-        -- V4.1.6 Adaptive AI/ Subfolder Export (GameProfile + Word-Boundary Net-Noise Filter + Aliased LogicSnippets + Error Logging)
+        if not opts.backend then AP.setExportProgress(94, "Export 94%: Dang xuat thu muc AI/...") end
+        -- V4.1.7 Adaptive AI/ Subfolder Export (GameProfile + Word-Boundary Net-Noise Filter + Aliased LogicSnippets + Error Logging)
         local okAiExp, errAiExp = pcall(function()
             local aiDir = (expDir ~= "") and (expDir .. "/AI") or ""
             if aiDir ~= "" and type(isfolder) == "function" and type(makefolder) == "function" then
@@ -10359,22 +10371,8 @@ function AP.exportAll(opts)
             }
 
             writeAiJson("00_AI_MASTER_BRIEF.json", masterBrief, "ai_master_brief")
-            if not opts.skipZip and not opts.backend and type(readfile) == "function" then
-                local aiZipMap = {}
-                for _, afn in ipairs(packFilesOrdered) do
-                    local okAr, aTxt = pcall(readfile, aiPathFor(afn))
-                    if okAr and type(aTxt) == "string" and #aTxt > 0 then aiZipMap["AI/" .. afn] = aTxt end
-                end
-                if next(aiZipMap) ~= nil then
-                    local okAz, azBytes = pcall(ZIP.build, aiZipMap)
-                    if okAz and type(azBytes) == "string" and #azBytes > 0 then
-                        local azName = ("RUM_AI_%s_%s.zip"):format(tostring(AP.PLACE_ID), AP.SESSION_ID)
-                        local azFull = FS.placePathFor(azName)
-                        FS.writeVerified(azName, azBytes, { fullPath = azFull, role = "ai_zip_archive", noRedact = true, noTrack = true, keepForZip = false, fastWrite = true })
-                    end
-                end
-            end
-            logMsg("INFO", ("Exported AI/ V4.1.6 pack [%s | %d files]: %s"):format(
+            if not opts.backend then AP.setExportProgress(100, "Export 100%: Hoan tat!") end
+            logMsg("INFO", ("Exported AI/ V4.1.7 pack [%s | %d files]: %s"):format(
                 archetype, #packFilesOrdered, table.concat(exportedSizes, ", ")))
         end)
         if not okAiExp then
@@ -11331,7 +11329,7 @@ label(dragHandle, "RUM AUTO PRO", UDim2.fromOffset(26, 0), UDim2.fromOffset(112,
 local verPill = mk("TextLabel", dragHandle, {
     Position = UDim2.fromOffset(138, 10), Size = UDim2.fromOffset(92, 18),
     BackgroundColor3 = PAL.bgSurface, Font = Enum.Font.GothamBold, TextSize = 9,
-    TextColor3 = PAL.greenSoft, Text = "V4.1.6 OBSIDIAN", BorderSizePixel = 0,
+    TextColor3 = PAL.greenSoft, Text = "V4.1.7 OBSIDIAN", BorderSizePixel = 0,
 })
 rounded(verPill, 5); border(verPill)
 
@@ -11543,7 +11541,7 @@ pillRound(pill); border(pill)
 local pillScale = mk("UIScale", pill, { Scale = 1 })
 local dot = mk("Frame", pill, { Position = UDim2.fromOffset(9, 11), Size = UDim2.fromOffset(6, 6), BackgroundColor3 = PAL.greenSoft, BorderSizePixel = 0 })
 pillRound(dot)
-local miniLabel = label(pill, "V4.1.6 | 0%", UDim2.fromOffset(20, 0), UDim2.new(1, -24, 1, -2), 10, PAL.text, true)
+local miniLabel = label(pill, "V4.1.7 | 0%", UDim2.fromOffset(20, 0), UDim2.new(1, -24, 1, -2), 10, PAL.text, true)
 miniLabel.TextTruncate = Enum.TextTruncate.AtEnd
 local miniTrack = mk("Frame", pill, { Position = UDim2.new(0, 0, 1, -2), Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = PAL.bgSurfaceHov, BorderSizePixel = 0 })
 local miniFill = mk("Frame", miniTrack, { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = PAL.accentGreen, BorderSizePixel = 0 })
@@ -11661,7 +11659,7 @@ function Hub:SetProgress(pct, title, desc, badge, waiting)
     else
         progFill.BackgroundColor3 = PAL.accentGreen; miniFill.BackgroundColor3 = PAL.accentGreen
         badgeLbl.BackgroundColor3 = PAL.bgSurfaceHov; badgeLbl.TextColor3 = PAL.greenSoft; dot.BackgroundColor3 = PAL.greenSoft
-        miniLabel.Text = string.format("V4.1.6 | %d%%", pct)
+        miniLabel.Text = string.format("V4.1.7 | %d%%", pct)
     end
     local phase = AP.runState.phase
     if AP.runState.state == "RUNNING" and phase ~= "PLAYTEST" then
@@ -11813,6 +11811,13 @@ onPlaytestProgressUi = function(pg)
     elseif pg.stage == "DONE" then Hub:SetProgress(pg.pct, nil, tostring(pg.outcomeTag or "OBSERVED") .. " / " .. tostring(pg.actionLabel), "REC", false)
     else Hub:SetProgress(pg.pct, nil, pg.nextHint, REC.active and "REC" or "READY", false) end
 end
+onExportProgressUi = function(pct, detail)
+    if AP.closed then return end
+    Hub:SetProgress(pct, nil, detail ~= "" and detail or ("Exporting " .. tostring(pct) .. "%..."), pct < 100 and "EXP" or "DONE", pct < 100)
+    if cards and cards.exp and cards.exp.title then
+        cards.exp.title.Text = (pct < 100) and ("EXPORT " .. tostring(pct) .. "%") or "4. EXPORT Pack"
+    end
+end
 
 addConn(minBtn.Activated, function() main.Visible = false; pill.Visible = true end)
 
@@ -11829,7 +11834,7 @@ function AP.cleanup()
         AP.uiCleanupReport[key] = AP.uiCleanupReport[key] + 1
     end
     table.clear(AP.connections)
-    onLogUi = nil; onRunStateUi = nil; onPlaytestProgressUi = nil
+    onLogUi = nil; onRunStateUi = nil; onPlaytestProgressUi = nil; onExportProgressUi = nil
     if AP.State then AP.State._hudCache = nil; AP.State._hudCacheSeen = nil; AP.State._hudCacheReady = false end
     AP.pendingPlaytestProgress = nil; AP.pendingCaptureUi = nil
     local ok = pcall(function() sg:Destroy() end)
@@ -12277,9 +12282,9 @@ else
         local pN = (okZ and zc == 1 and 1 or 0) + (okH and 1 or 0) + (okS and 1 or 0)
         AP.lastSelfTestReport = { status = (pN == 3) and "SMOKE_PASS_3_OF_3" or "SMOKE_FAIL", executedAtUtc = U.utc(), total = AP.SELF_TEST_TOTAL, executed = 3, pass = pN, fail = 3 - pN, scope = "BOOT_SMOKE_ONLY", results = {} }
     end)
-    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V4.1.6 Obsidian.")
+    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V4.1.7 Obsidian.")
 end
-logMsg("INFO", ("RUM AutoPro x SCANxGPT V4.1.6 Obsidian ready! UI=%s | Exec=%s | Dir=%s"):format(
+logMsg("INFO", ("RUM AutoPro x SCANxGPT V4.1.7 Obsidian ready! UI=%s | Exec=%s | Dir=%s"):format(
     tostring(AP.UI_CONTAINER_KIND), tostring(AP.executorCaps and AP.executorCaps.executor or "?"), tostring(FS.ensureDir())))
 
 -- V3.9.8 Pre-Teleport auto-flush & Old Spill cleanup (keep latest 2)
