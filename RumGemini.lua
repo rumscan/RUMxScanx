@@ -1,9 +1,10 @@
 -- =====================================================================
--- RUM AUTO PRO x SCANxGemini V4.2.3 OBSIDIAN HUB
+-- RUM AUTO PRO x SCANxGemini V4.2.4 OBSIDIAN HUB (RUM Studio Ready)
 -- Core Engine: 4-Tier Remote Spy + Direct Hook + Lossless JSONL Spill
 --              Fuzz / Binary-Search Burst / Precondition Learner / SOS
 --              Source Decompiler + Data Modules + Live GC + World/UI Map
 -- Changelog:
+--   * V4.2.4: RUM Studio Lua Deep Compatibility Upgrade (Fix U.redact() corrupting Roblox @ paths to Replica[REDACTED_EMAIL]; fix line-460 Luau syntax bug; add uncalledRemotesCatalog + static callSiteIndex; expand mineStaticSubCommands for wrapper/multiline calls; filter UI/decor noise in WORLD.scanNow + groupedPrompts; add Travel/Vehicle/Gather/Survival domains; export AI/00_STUDIO_BLUEPRINT.json so lightweight ZIP:AI has 100% game intel!)
 --   * V4.2.3: Complex-Game Clarity Upgrade (Telemetry/Anti-Bot filter in Fuzz+GPA+AI+Starter, per-remote incoming quota so 1 spammer never drops others, Sink/Upgrade-aware classifyEconomyRole, expanded LIB_SKIP for Crypto/LibDeflate/Analytics, infra-filtered DataModules ranking, grouped World targetAnchors, compact Brief with tableFields + networkMiddleware + gcKeySummary + uiRemoteHints)
 --   * V4.2.2: Unified Best-of-All Upgrade (Zero-Loss 4000-line yielding Spill Drain, Incremental Pass-2 Disk Validation + Orphan Check with 0 freeze, 3-Mode Persisted ZIP Toggle [AI/FULL/OFF], Adaptive Export Pacing, Richer AI/ Pack [30 subCmd/30 caughtTurns + always-on zonesAndAnchors])
 --   * V4.2.1: Deep Audit Patch (AP.endTaskProgress unlock on stop/error, O(N) GPA.classifyEconomyRole, single-pass yielding REC.start UI hook, 3-level deep World targetAnchors, inner table payload schema in Remote Spy)
@@ -104,7 +105,7 @@ do
 end
 
 local AP = {
-    VERSION = "4.2.3-obsidian-pro",
+    VERSION = "4.2.4-obsidian-studio",
     SELF_TEST_TOTAL = 114,
     PLACE_ID = game.PlaceId,
     UNIVERSE_ID = (function() local ok, v = pcall(function() return game.GameId end); return ok and tonumber(v) or 0 end)(),
@@ -457,7 +458,7 @@ do
                 if type(codeMap) == "table" then
                     for _, sc in pairs(codeMap) do
                         if type(sc) == "table" and type(sc.text) == "string" then
-                            for evName in sc.text:gmatch('["']([%a_][%w_]+)["']') do
+                            for evName in sc.text:gmatch('["\']([%a_][%w_]+)["\']') do
                                 if #events < 25 and not seen[evName] and sc.text:find(spec.name, 1, true) then
                                     seen[evName] = true; events[#events + 1] = evName
                                 end
@@ -656,7 +657,11 @@ function U.redact(text)
             while r <= maxR and text:sub(r, r):match("[%w%.%-]") do r = r + 1 end
             local emailEnd = r - 1
             local cand = text:sub(emailStart, emailEnd)
-            if emailStart < at and emailEnd > at and cand:match("^[%w%._%%%+%-]+@[%w%-]+%.[%w%.%-]+$") then
+            local isRobloxPath = cand:find("ReplicatedStorage", 1, true) or cand:find("Workspace", 1, true)
+                or cand:find("Players%.", 1) or cand:find("StarterPlayer", 1, true)
+                or cand:find("Packages", 1, true) or cand:find("Replica", 1, true)
+                or cand:match("@[%d%.]+$") ~= nil
+            if (not isRobloxPath) and emailStart < at and emailEnd > at and cand:match("^[%w%._%%%+%-]+@[%w%-]+%.[%a][%a]+$") then
                 if emailStart > pos then out[#out + 1] = text:sub(pos, emailStart - 1) end
                 out[#out + 1] = "[REDACTED_EMAIL]"
                 pos = emailEnd + 1
@@ -5643,28 +5648,24 @@ function SRC.mineStaticSubCommands(codeMap)
             local h = sc.hash or U.hash(sc.text)
             if not seenHash[h] then
                 seenHash[h] = true
-                for varName, meth, argPreview in sc.text:gmatch("([%w_%.]+)%s*:%s*(FireServer)%s*%(([^%)\n]+)") do
-                    totalSites = totalSites + 1
-                    local sub = argPreview:match('^%s*["\']([%w_%-%s]+)["\']')
-                    if sub and #sub >= 1 and #sub <= 48 then
-                        local rec = bySub[sub]
-                        if not rec then rec = { subCommand = sub, method = meth, count = 0, vars = {}, callers = {} }; bySub[sub] = rec end
-                        rec.count = rec.count + 1
-                        rec.vars[varName] = true
-                        if #rec.callers < 5 then rec.callers[#rec.callers + 1] = sc.path end
+                local function scanPat(pat)
+                    for varName, meth, argPreview in sc.text:gmatch(pat) do
+                        totalSites = totalSites + 1
+                        local sub = argPreview:match('^%s*["\']([%w_%-%s]+)["\']')
+                        if sub and #sub >= 1 and #sub <= 48 then
+                            local rec = bySub[sub]
+                            if not rec then rec = { subCommand = sub, method = meth, count = 0, vars = {}, callers = {} }; bySub[sub] = rec end
+                            rec.count = rec.count + 1
+                            rec.vars[varName] = true
+                            if #rec.callers < 5 then rec.callers[#rec.callers + 1] = sc.path end
+                        end
                     end
                 end
-                for varName, meth, argPreview in sc.text:gmatch("([%w_%.]+)%s*:%s*(InvokeServer)%s*%(([^%)\n]+)") do
-                    totalSites = totalSites + 1
-                    local sub = argPreview:match('^%s*["\']([%w_%-%s]+)["\']')
-                    if sub and #sub >= 1 and #sub <= 48 then
-                        local rec = bySub[sub]
-                        if not rec then rec = { subCommand = sub, method = meth, count = 0, vars = {}, callers = {} }; bySub[sub] = rec end
-                        rec.count = rec.count + 1
-                        rec.vars[varName] = true
-                        if #rec.callers < 5 then rec.callers[#rec.callers + 1] = sc.path end
-                    end
-                end
+                scanPat("([%w_%.]+)%s*:%s*(FireServer)%s*%(%s*([^%)]{1,140})")
+                scanPat("([%w_%.]+)%s*:%s*(InvokeServer)%s*%(%s*([^%)]{1,140})")
+                scanPat("([%w_%.]+)%s*[:%.]%s*(Fire)%s*%(%s*([^%)]{1,140})")
+                scanPat("([%w_%.]+)%s*[:%.]%s*(Invoke)%s*%(%s*([^%)]{1,140})")
+                scanPat("([%w_%.]+)%s*[:%.]%s*(Send)%s*%(%s*([^%)]{1,140})")
             end
         end
     end
@@ -6273,6 +6274,7 @@ local function posOf(inst)
 end
 
 function WORLD.scanNow()
+    WORLD._promptGroups = {}
     local npcs, prompts, clicks, touchPads, spawns, topFolders = {}, {}, {}, {}, {}, {}
     local myChar = LocalPlayer.Character
     local okW, desc = pcall(function() return workspace:GetDescendants() end)
@@ -6291,8 +6293,21 @@ function WORLD.scanNow()
                         end
                     end
                 end
-            elseif obj:IsA("ProximityPrompt") and #prompts < 250 then
-                prompts[#prompts + 1] = { path = U.safePath(obj), pos = posOf(obj), enabled = obj.Enabled, actionText = obj.ActionText, objectText = obj.ObjectText, holdDuration = U.round(obj.HoldDuration, 2), maxDistance = U.round(obj.MaxActivationDistance, 1) }
+            elseif obj:IsA("ProximityPrompt") then
+                local pp = U.safePath(obj)
+                if not pp:lower():find("profileview", 1, true) then
+                    local recP = { path = pp, pos = posOf(obj), enabled = obj.Enabled, actionText = obj.ActionText, objectText = obj.ObjectText, holdDuration = U.round(obj.HoldDuration, 2), maxDistance = U.round(obj.MaxActivationDistance, 1) }
+                    if #prompts < 250 then prompts[#prompts + 1] = recP end
+                    WORLD._promptGroups = WORLD._promptGroups or {}
+                    local lblKey = ((obj.ObjectText ~= "" and obj.ObjectText) or (obj.ActionText ~= "" and obj.ActionText) or obj.Name):lower() .. "|" .. obj.Name:lower()
+                    local g = WORLD._promptGroups[lblKey]
+                    if not g then
+                        g = { label = (obj.ObjectText ~= "" and obj.ObjectText) or (obj.ActionText ~= "" and obj.ActionText) or obj.Name, actionText = obj.ActionText, objectText = obj.ObjectText, name = obj.Name, samplePath = pp, count = 0, samplePositions = {} }
+                        WORLD._promptGroups[lblKey] = g
+                    end
+                    g.count = g.count + 1
+                    if recP.pos and #g.samplePositions < 5 then g.samplePositions[#g.samplePositions + 1] = recP.pos end
+                end
             elseif obj:IsA("ClickDetector") and #clicks < 200 then
                 clicks[#clicks + 1] = { path = U.safePath(obj), parentName = obj.Parent and obj.Parent.Name or "?", pos = posOf(obj), maxDistance = U.round(obj.MaxActivationDistance, 1) }
             elseif obj:IsA("TouchTransmitter") and #touchPads < 250 then
@@ -6314,18 +6329,26 @@ function WORLD.scanNow()
         end
     end
     local tagSummary, zones = {}, {}
+    local UI_DECOR_TAG_NOISE = { "gui-", "text-", "auto-", "align-", "size-", "position-", "anchor-", "data-testid", "padding-", "bg-", "radius-", "wd_", "decor", "fpsslim", "groundshadow", "mappass", "streamatomic", "brushtool", "opt_zfix", "placelighting", "skincolor", "lookface", "noface", "nightlamp", "clothsway", "indestructible", "cw_lod" }
+    local function isNoiseTag(tg)
+        local l = tostring(tg or ""):lower()
+        for _, bad in ipairs(UI_DECOR_TAG_NOISE) do if l:find(bad, 1, true) then return true end end
+        return false
+    end
     local okAllT, tags = pcall(function() return CollectionService:GetAllTags() end)
     if okAllT and type(tags) == "table" then
         for _, tag in ipairs(tags) do
             if #tagSummary >= 120 then break end
-            local okG, tagged = pcall(function() return CollectionService:GetTagged(tag) end)
-            if okG and type(tagged) == "table" and #tagged > 0 then
-                local samples = {}
-                for ti = 1, math.min(#tagged, 5) do
-                    local inst = tagged[ti]
-                    samples[ti] = { name = inst.Name, className = inst.ClassName, path = U.safePath(inst), pos = posOf(inst) }
+            if not isNoiseTag(tag) then
+                local okG, tagged = pcall(function() return CollectionService:GetTagged(tag) end)
+                if okG and type(tagged) == "table" and #tagged > 0 then
+                    local samples = {}
+                    for ti = 1, math.min(#tagged, 5) do
+                        local inst = tagged[ti]
+                        samples[ti] = { name = inst.Name, className = inst.ClassName, path = U.safePath(inst), pos = posOf(inst) }
+                    end
+                    tagSummary[#tagSummary + 1] = { tag = tag, count = #tagged, samples = samples }
                 end
-                tagSummary[#tagSummary + 1] = { tag = tag, count = #tagged, samples = samples }
             end
         end
         table.sort(tagSummary, function(a, b) return a.count > b.count end)
@@ -7379,7 +7402,10 @@ local DOMAIN_DEFS = {
     { id = "Core_Rebirth_Prestige",    tier = "MAIN_CORE",    verifyProfile = "standard",       baseCore = 38, kw = { "rebirth", "prestige", "ascend", "rankup", "nextworld", "unlockzone", "unlockworld", "unlockisland" } },
     { id = "Side_Equip_Loadout",       tier = "SIDE_SUPPORT", verifyProfile = "before_after_state", baseCore = 24, kw = { "equipbest", "equip_best", "bestpet", "bestteam", "loadout", "equipall", "unequipall", "equippet", "equipweapon", "equip" } },
     { id = "Core_Progression_Upgrade", tier = "MAIN_CORE",    verifyProfile = "standard",       baseCore = 38, kw = { "upgrade", "buy", "shop", "weapon", "sword", "bow", "gun", "tool", "levelup", "stat", "power" } },
-    { id = "Core_Quest_Stage",         tier = "MAIN_CORE",    verifyProfile = "standard",       baseCore = 35, kw = { "quest", "mission", "stage", "wave", "dungeon", "tower", "chapter", "story", "objective", "task" } },
+    { id = "Core_Quest_Stage",         tier = "MAIN_CORE",    verifyProfile = "standard",       baseCore = 35, kw = { "quest", "mission", "bounty", "stage", "wave", "dungeon", "tower", "chapter", "story", "objective", "task", "contract" } },
+    { id = "Core_Gather_Salvage",      tier = "MAIN_CORE",    verifyProfile = "standard",       baseCore = 36, kw = { "gather", "salvage", "scrap", "mushroom", "herb", "bamboo", "packstash", "packtake", "loot", "cooler" } },
+    { id = "Core_Travel_Vehicle",      tier = "MAIN_CORE",    verifyProfile = "standard",       baseCore = 32, kw = { "shrine", "travel", "teleport", "vehicle", "drive", "rvrider", "fuel", "biofuel", "nueride", "vault", "mount" } },
+    { id = "Core_Survival_Heal",       tier = "MAIN_CORE",    verifyProfile = "standard",       baseCore = 30, kw = { "heal", "bandag", "bath", "soak", "food", "revive", "quickuse", "fastrun", "stamina" } },
     -- SIDE / SUPPORT GAMEPLAY (tach rieng tung chuc nang thuong & Index!)
     { id = "Side_Daily_Claim",         tier = "SIDE_SUPPORT", verifyProfile = "reward_claim",   baseCore = 18, kw = { "daily", "dailyclaim", "dailyreward", "loginreward", "dayreward", "checkin", "streak" } },
     { id = "Side_Free_Reward",         tier = "SIDE_SUPPORT", verifyProfile = "reward_claim",   baseCore = 17, kw = { "freereward", "free_reward", "playtimereward", "playtime", "timegift", "freegift", "onlinegift", "groupreward", "freeclaim", "timereward" } },
@@ -11256,7 +11282,77 @@ function AP.exportAll(opts)
                 missingPlaytest = missingPlaytest,
             }
 
+            -- V4.2.4: Include uncalled gameplay Remotes catalog + static call-site index so ZIP:AI NEVER misses unplayed systems!
+            local uncalledCatalog = {}
+            local livePathSet = {}
+            for _, br in ipairs(briefRemotes) do livePathSet[br.path] = true end
+            local callSiteByLeaf = {}
+            if type(SRC.codeMap) == "table" then
+                local seenCS = {}
+                for _, sc in pairs(SRC.codeMap) do
+                    if type(sc) == "table" and type(sc.text) == "string" and #sc.text > 0 then
+                        local sh = sc.hash or U.hash(sc.text)
+                        if not seenCS[sh] then
+                            seenCS[sh] = true
+                            for _, r in ipairs(remotesSummary or {}) do
+                                local leaf = tostring(r.name or "")
+                                if #leaf >= 3 and not callSiteByLeaf[leaf] and not isNetNoiseRemote(r.remote) and not leaf:lower():match("fx$") then
+                                    if sc.text:find(leaf, 1, true) then
+                                        for lnTxt in (sc.text .. "\n"):gmatch("(.-)\n") do
+                                            if lnTxt:find(leaf, 1, true) and (lnTxt:find("FireServer", 1, true) or lnTxt:find("InvokeServer", 1, true) or lnTxt:find("WaitForChild", 1, true)) then
+                                                callSiteByLeaf[leaf] = { script = sc.path, line = lnTxt:gsub("^%s+", ""):sub(1, 140) }
+                                                break
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            for _, r in ipairs(remotesSummary or {}) do
+                local leafL = tostring(r.name or ""):lower()
+                if not livePathSet[r.remote] and not isNetNoiseRemote(r.remote) and not leafL:match("fx$") and leafL ~= "remoteevent" and leafL ~= "remotefunction" then
+                    uncalledCatalog[#uncalledCatalog + 1] = {
+                        name = r.name,
+                        path = r.remote,
+                        className = r.className,
+                        method = (r.className == "RemoteFunction") and "InvokeServer" or "FireServer",
+                        callSite = callSiteByLeaf[r.name],
+                    }
+                    if #uncalledCatalog >= 220 then break end
+                end
+            end
+
+            masterBrief.uncalledRemotesCatalog = (#uncalledCatalog > 0) and uncalledCatalog or nil
             writeAiJson("00_AI_MASTER_BRIEF.json", masterBrief, "ai_master_brief")
+
+            -- V4.2.4: Unified RUM Studio Blueprint (AI/00_STUDIO_BLUEPRINT.json — complete 1-file contract for RUM Studio Lua!)
+            local groupedPromptsList = {}
+            for _, g in pairs(WORLD._promptGroups or {}) do groupedPromptsList[#groupedPromptsList + 1] = g end
+            table.sort(groupedPromptsList, function(a, b) return (a.count or 0) > (b.count or 0) end)
+            local studioBlueprint = {
+                schema = "RUM_STUDIO_BLUEPRINT_V1",
+                scannerVersion = AP.VERSION,
+                placeId = AP.PLACE_ID,
+                universeId = AP.UNIVERSE_ID,
+                sessionId = AP.SESSION_ID,
+                exportedAtUtc = U.utc(),
+                gameProfile = masterBrief.gameProfile,
+                liveRemotes = briefRemotes,
+                catalogRemotes = uncalledCatalog,
+                staticSubCommands = (autoIntelPack and autoIntelPack.staticSubCommands and autoIntelPack.staticSubCommands.subCommands) or {},
+                worldInteractables = {
+                    workspaceFolders = (wr and wr.workspaceTopFolders) or {},
+                    gameplayTags = (wr and wr.collectionTags) or {},
+                    groupedPrompts = groupedPromptsList,
+                    npcsAndMobs = (wr and wr.npcsAndMobs) or {},
+                    zones = worldCompact.zones,
+                },
+                uiRemoteHints = masterBrief.uiRemoteHints,
+            }
+            writeAiJson("00_STUDIO_BLUEPRINT.json", studioBlueprint, "ai_studio_blueprint")
             -- P0-13: Sync AI/* written files into 10_BUNDLE_MANIFEST.json and 21_EXPORT_VALIDATION.json
             if #aiManifestResults > 0 then
                 local seenMan = {}
@@ -12530,7 +12626,7 @@ label(dragHandle, "RUM AUTO PRO", UDim2.fromOffset(26, 0), UDim2.fromOffset(112,
 local verPill = mk("TextLabel", dragHandle, {
     Position = UDim2.fromOffset(138, 10), Size = UDim2.fromOffset(92, 18),
     BackgroundColor3 = PAL.bgSurface, Font = Enum.Font.GothamBold, TextSize = 9,
-    TextColor3 = PAL.greenSoft, Text = "V4.2.3 OBSIDIAN", BorderSizePixel = 0,
+    TextColor3 = PAL.greenSoft, Text = "V4.2.4 STUDIO", BorderSizePixel = 0,
 })
 rounded(verPill, 5); border(verPill)
 
