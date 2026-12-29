@@ -7099,7 +7099,7 @@ function AP.buildTeleportReloadPayload()
     if customCode then return customCode, "getgenv_code" end
     local settingsPath = AP.ROOT_FOLDER .. "/UI_Settings.json"
     local guardPrefix = ([[local okCfg, cfgTxt = pcall(function() return type(readfile) == "function" and readfile(%q) or "" end); if okCfg and type(cfgTxt) == "string" and cfgTxt:find('"autoReloadOnTeleport":false', 1, true) then return end; ]]):format(settingsPath)
-    local localCandidates = { AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_6_FIX14.lua", AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_6.lua", AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_5.lua" }
+    local localCandidates = { AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_6_124PASS.lua", AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_6_FIX14.lua", AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_6.lua", AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_5.lua" }
     local localFile = nil
     if type(isfile) == "function" then
         for _, cand in ipairs(localCandidates) do
@@ -8331,13 +8331,14 @@ function AP.validateExport(opts)
     expectedNorm["UNIVERSE_BLUEPRINT.json"] = true
     expectedNorm["TELEPORT_HANDOFF.json"] = true
     expectedNorm["UI_Settings.json"] = true
-    expectedNorm["00_AI_BUNDLE_SUMMARY.json"] = true
-    expectedNorm["00_STUDIO_BUNDLE.json"] = true
+    expectedNorm["00_AI_MASTER_BRIEF.json"] = true
+    expectedNorm["00_STUDIO_BLUEPRINT.json"] = true
     expectedNorm["00_UNIVERSE_BLUEPRINT.json"] = true
-    expectedNorm["01_WORLD_COMPACT.json"] = true
-    expectedNorm["01_SERVER_LOGIC_COMPACT.json"] = true
-    expectedNorm["02_STARTER_COMPACT.lua"] = true
-    expectedNorm["03_PLAYTEST_AND_UI_COMPACT.json"] = true
+    expectedNorm["01_WORLD_ZONES_COMPACT.json"] = true
+    expectedNorm["01_SERVER_PUSH_SCHEMAS.json"] = true
+    expectedNorm["02_STARTER_TEMPLATE.lua"] = true
+    expectedNorm["03_DATA_MODULES_COMPACT.json"] = true
+    expectedNorm["04_REMOTE_LOGIC_SNIPPETS.json"] = true
 
     local spyDocReadback, jsonlReadback = nil, nil
     report.totalFiles = #manifest.files
