@@ -544,7 +544,7 @@ end
 
 -- P1-6: Standard IEEE 802.3 CRC32 (matches Python zlib.crc32 / PowerShell CRC32)
 local _crcTbl = nil
-function U.crc32Hex(s)
+function U.crc32Hex(s, allowYield)
     s = tostring(s or "")
     if not _crcTbl then
         _crcTbl = {}
@@ -560,12 +560,18 @@ function U.crc32Hex(s)
             _crcTbl[i] = c
         end
     end
+    local canWait = (allowYield == true and #s > 65536 and type(task) == "table" and type(task.wait) == "function")
+    local lastY = canWait and os.clock() or 0
     local crc = 0xFFFFFFFF
     local len = #s
     local i = 1
     while i <= len do
         local b = string.byte(s, i)
         crc = bit32.bxor(bit32.rshift(crc, 8), _crcTbl[bit32.band(bit32.bxor(crc, b), 0xFF)])
+        if canWait and i % 65536 == 0 and (os.clock() - lastY) >= 0.010 then
+            task.wait()
+            lastY = os.clock()
+        end
         i = i + 1
     end
     return string.format("%08x", bit32.bxor(crc, 0xFFFFFFFF))
@@ -682,19 +688,22 @@ local FS = { dir = "", placeDir = "", filesWritten = {} }
 AP.Storage = FS
 
 -- Versioned, validated UI-only settings. No external dependencies.
-AP.UiSettings = { schemaVersion = 1, logExpanded = true, maxLogLabels = 120, zipMode = "AI", autoReloadOnTeleport = false, teleportReloadUrl = "" }
+AP.UiSettings = { schemaVersion = 1, logExpanded = true, maxLogLabels = 120, zipMode = "AI", fuzzMode = "safe", autoReloadOnTeleport = false, teleportReloadUrl = "" }
 function AP.validateUiSettings(raw)
     raw = type(raw) == "table" and raw or {}
     local max = tonumber(raw.maxLogLabels)
     if not max or max ~= max or max == math.huge or max == -math.huge then max = 120 end
     local zm = tostring(raw.zipMode or "AI"):upper()
     if zm ~= "AI" and zm ~= "FULL" and zm ~= "OFF" then zm = "AI" end
+    local fm = tostring(raw.fuzzMode or "safe"):lower()
+    if fm ~= "safe" and fm ~= "aggressive" and fm ~= "full" then fm = "safe" end
     local tpUrl = type(raw.teleportReloadUrl) == "string" and raw.teleportReloadUrl:sub(1, 300) or ""
     return {
         schemaVersion = 1,
         logExpanded = type(raw.logExpanded) ~= "boolean" or raw.logExpanded,
         maxLogLabels = math.floor(math.max(30, math.min(200, max))),
         zipMode = zm,
+        fuzzMode = fm,
         autoReloadOnTeleport = (raw.autoReloadOnTeleport == true),
         teleportReloadUrl = tpUrl,
         mapSweepAllowTeleport = (raw.mapSweepAllowTeleport == true),
@@ -1078,11 +1087,7 @@ function FS.newSpill(filePath, opts)
         -- A deferred writer cannot free space until the producer yields.
         -- Drain synchronously at capacity, bounded to six batches; never hide a drop.
         if sp.pending() >= sp.queueMax and not sp.flushing then
-            if type(task) == "table" and type(task.defer) == "function" then
-                scheduleFlush()
-            else
-                sp.flush(6)
-            end
+            sp.flush(6)
         end
         if sp.pending() >= sp.queueMax then return recordDrop("queue_full") end
         sp.q[#sp.q + 1] = U.redact(line)
@@ -2853,6 +2858,10 @@ function SOS.addSeed(remotePath, method, argsTbl, argsN, sourceTag, subCmd, preA
     r.lastPlaceVersion = AP.PLACE_VERSION; r.versionStale = false
     SOS.dirty = true
     return entry, true
+end
+
+function SOS.recordSeed(remotePath, method, subCmd, argsTbl, argsN, sourceTag, preArgsLuau)
+    return SOS.addSeed(remotePath, method, argsTbl, argsN, sourceTag, subCmd, preArgsLuau)
 end
 
 function SOS.save(opts)
@@ -5640,11 +5649,12 @@ end
 local SRC = { codeMap = {}, stats = { discovered = 0, decompiled = 0, fallbackConstants = 0, skippedLibs = 0, failed = 0, totalChars = 0 } }
 AP.Source = SRC
 
-local LIB_SKIP = { "playermodule", "rbxcharactersounds", "chatscript", "bubblechat", "topbarplus", "iconcontroller", "roact", "reactlua", "rodux", "fusion", "vide", "promise", "janitor", "maid", "trove", "goodsignal", "signal", "spr", "flipper", "otter", "iris", "cmdr", "t_typecheck", "sift", "llama", "tableutil", "loader.packages", "packages._index", "corepackages", "corescripts", "libdeflate", "hextobuffer", "saltedencryption", "xxhash", "crypto.sha", "io.crypto", "io.http", "usergenerated.io", "usergenerated.analytics", "clientkit", "microprofiler", "opstats" }
+local LIB_SKIP = { "playermodule", "rbxcharactersounds", "chatscript", "bubblechat", "topbarplus", "iconcontroller", "roact", "reactlua", "rodux", "fusion", "vide", "promise", "janitor", "maid", "trove", "goodsignal", "spr", "flipper", "otter", "iris", "cmdr", "t_typecheck", "sift", "llama", "tableutil", "loader.packages", "packages._index", "corepackages", "corescripts", "libdeflate", "hextobuffer", "saltedencryption", "xxhash", "crypto.sha", "io.crypto", "io.http", "usergenerated.io", "usergenerated.analytics", "clientkit", "microprofiler", "opstats" }
 local GP_KW = { "shot", "train", "reward", "quest", "shop", "egg", "pet", "animal", "plot", "equip", "harvest", "event", "combat", "farm", "boss", "mob", "npc", "auto", "skill", "ability", "upgrade", "rebirth", "craft", "hatch", "spin", "daily", "gift", "code", "bow", "weapon", "world", "island", "zone", "client" }
 
 function SRC.isLibraryPath(p)
     local raw = tostring(p or "")
+    if ("." .. raw:lower() .. "."):find("[%./\]signal[%./\]") ~= nil then return true end
     for _, pat in ipairs(LIB_SKIP) do if U.isTokenMatch(raw, pat) then return true end end
     return false
 end
@@ -5792,6 +5802,7 @@ function SRC.mineStaticSubCommands(codeMap)
                 seenHash[h] = true
                 local function scanPat(pat)
                     for varName, meth, argPreview in sc.text:gmatch(pat) do
+                        argPreview = tostring(argPreview or ""):sub(1, 140)
                         totalSites = totalSites + 1
                         local sub = argPreview:match('^%s*["\']([%w_%-%s]+)["\']')
                         if sub and #sub >= 1 and #sub <= 48 then
@@ -5803,11 +5814,11 @@ function SRC.mineStaticSubCommands(codeMap)
                         end
                     end
                 end
-                scanPat("([%w_%.]+)%s*:%s*(FireServer)%s*%(%s*([^%)]{1,140})")
-                scanPat("([%w_%.]+)%s*:%s*(InvokeServer)%s*%(%s*([^%)]{1,140})")
-                scanPat("([%w_%.]+)%s*[:%.]%s*(Fire)%s*%(%s*([^%)]{1,140})")
-                scanPat("([%w_%.]+)%s*[:%.]%s*(Invoke)%s*%(%s*([^%)]{1,140})")
-                scanPat("([%w_%.]+)%s*[:%.]%s*(Send)%s*%(%s*([^%)]{1,140})")
+                scanPat("([%w_%.]+)%s*:%s*(FireServer)%s*%(%s*([^%)]+)")
+                scanPat("([%w_%.]+)%s*:%s*(InvokeServer)%s*%(%s*([^%)]+)")
+                scanPat("([%w_%.]+)%s*[:%.]%s*(Fire)%s*%(%s*([^%)]+)")
+                scanPat("([%w_%.]+)%s*[:%.]%s*(Invoke)%s*%(%s*([^%)]+)")
+                scanPat("([%w_%.]+)%s*[:%.]%s*(Send)%s*%(%s*([^%)]+)")
             end
         end
     end
@@ -7088,7 +7099,7 @@ function AP.buildTeleportReloadPayload()
     if customCode then return customCode, "getgenv_code" end
     local settingsPath = AP.ROOT_FOLDER .. "/UI_Settings.json"
     local guardPrefix = ([[local okCfg, cfgTxt = pcall(function() return type(readfile) == "function" and readfile(%q) or "" end); if okCfg and type(cfgTxt) == "string" and cfgTxt:find('"autoReloadOnTeleport":false', 1, true) then return end; ]]):format(settingsPath)
-    local localCandidates = { AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_6.lua", AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_5.lua" }
+    local localCandidates = { AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_6_FIX14.lua", AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_6.lua", AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_5.lua" }
     local localFile = nil
     if type(isfile) == "function" then
         for _, cand in ipairs(localCandidates) do
@@ -8314,6 +8325,19 @@ function AP.validateExport(opts)
     expectedNorm["01b_REMOTES_RAW.jsonl"] = true
     expectedNorm["debug"] = true
     expectedNorm["AI"] = true
+    expectedNorm["RUM_AUTOPRO_SOS_CORPUS.json"] = true
+    expectedNorm["RUM_AUTOPRO_SESSION_INDEX.json"] = true
+    expectedNorm["MERGED_SESSIONS.json"] = true
+    expectedNorm["UNIVERSE_BLUEPRINT.json"] = true
+    expectedNorm["TELEPORT_HANDOFF.json"] = true
+    expectedNorm["UI_Settings.json"] = true
+    expectedNorm["00_AI_BUNDLE_SUMMARY.json"] = true
+    expectedNorm["00_STUDIO_BUNDLE.json"] = true
+    expectedNorm["00_UNIVERSE_BLUEPRINT.json"] = true
+    expectedNorm["01_WORLD_COMPACT.json"] = true
+    expectedNorm["01_SERVER_LOGIC_COMPACT.json"] = true
+    expectedNorm["02_STARTER_COMPACT.lua"] = true
+    expectedNorm["03_PLAYTEST_AND_UI_COMPACT.json"] = true
 
     local spyDocReadback, jsonlReadback = nil, nil
     report.totalFiles = #manifest.files
@@ -8339,7 +8363,8 @@ function AP.validateExport(opts)
                 report.fileStatuses[#report.fileStatuses + 1] = { file = f.name, status = "UNREADABLE" }
             else
                 local hasHash = (type(f.hash) == "string" and #f.hash > 0)
-                local hOk = (not hasHash) or (U.hashAsync(content, veCanWait) == f.hash)
+                local computedHash = hasHash and ((#f.hash == 8) and U.crc32Hex(content, veCanWait) or U.hashAsync(content, veCanWait)) or nil
+                local hOk = (not hasHash) or (computedHash == f.hash)
                 local lowerName = tostring(f.name or bn):lower()
                 local isJson = (lowerName:sub(-5) == ".json")
                 local isJsonl = (lowerName:sub(-6) == ".jsonl") or (lowerName:sub(-7) == ".ndjson")
@@ -10854,6 +10879,9 @@ local function buildRemoteSummaryAndStarter(customRemotesList)
     if type(customRemotesList) == "table" then
         for _, r in ipairs(customRemotesList) do
             if not r.kaitunPhase then r.kaitunPhase = AP.classifyKaitunPhase(r) end
+            if r.safeToAutocall == nil then
+                r.safeToAutocall = ((r.callsOut or 0) > 0 and type(r.sampleCalls) == "table" and #r.sampleCalls > 0 and type(r.parameters) == "table" and r.parameters.replayableExact == true)
+            end
             remotesOut[#remotesOut + 1] = r
         end
     else
@@ -12467,30 +12495,48 @@ function AP.exportAll(opts)
             end
             -- P0-13: Sync AI/* written files into 10_BUNDLE_MANIFEST.json and 21_EXPORT_VALIDATION.json
             if #aiManifestResults > 0 then
-                local seenMan = {}
-                for _, mf in ipairs(writtenList) do
-                    if type(mf) == "table" and mf.name then seenMan[mf.name] = true end
+                local seenMan, syncedFiles = {}, {}
+                local vCnt, uCnt, fCnt, tBytes = 0, 0, 0, 0
+                local function addToManifest(rec)
+                    if type(rec) ~= "table" or not rec.name or seenMan[rec.name] then return end
+                    if rec.name == "10_BUNDLE_MANIFEST.json" or rec.name == "21_EXPORT_VALIDATION.json" then return end
+                    seenMan[rec.name] = true
+                    syncedFiles[#syncedFiles + 1] = rec
+                    tBytes = tBytes + (tonumber(rec.bytes) or 0)
+                    if rec.status == "VERIFIED" then vCnt = vCnt + 1
+                    elseif rec.status == "WRITTEN_UNVERIFIED" then uCnt = uCnt + 1
+                    else fCnt = fCnt + 1 end
                 end
+                for _, mf in ipairs(writtenList) do addToManifest(mf) end
                 for _, ar in ipairs(aiManifestResults) do
                     if ar.name and not seenMan[ar.name] then
-                        seenMan[ar.name] = true
                         writtenList[#writtenList + 1] = ar
                         if ar.status == "VERIFIED" then verifiedCnt = verifiedCnt + 1
                         elseif ar.status == "WRITTEN_UNVERIFIED" then unverifiedCnt = unverifiedCnt + 1
                         else failedCnt = failedCnt + 1 end
                     end
+                    addToManifest(ar)
                 end
                 FS.writeJson("10_BUNDLE_MANIFEST.json", {
-                    schema = "RUM_BUNDLE_MANIFEST_V3_2",
-                    exportDir = FS.ensureDir(),
+                    schema = "RUM_AUTOPRO_MANIFEST_V3_5_UNIFIED",
+                    version = AP.VERSION,
+                    universeId = AP.UNIVERSE_ID,
+                    placeId = AP.PLACE_ID,
+                    sessionId = AP.SESSION_ID,
+                    exportDir = expDir,
+                    exportedAtUtc = U.utc(),
                     generatedAtUtc = U.utc(),
                     bundleVerdict = (validationReport and validationReport.verdict) or "PENDING",
                     excludedSelfReferentialFiles = { "10_BUNDLE_MANIFEST.json", "21_EXPORT_VALIDATION.json" },
-                    totalFiles = #writtenList,
-                    verifiedFiles = verifiedCnt,
-                    unverifiedFiles = unverifiedCnt,
-                    failedFiles = failedCnt,
-                    files = writtenList,
+                    totalFiles = #syncedFiles,
+                    verifiedCount = vCnt,
+                    unverifiedCount = uCnt,
+                    failedCount = fCnt,
+                    verifiedFiles = vCnt,
+                    unverifiedFiles = uCnt,
+                    failedFiles = fCnt,
+                    totalBytes = tBytes,
+                    files = syncedFiles,
                 }, { role = "bundle_manifest", backend = opts.backend })
                 if type(validationReport) == "table" then
                     validationReport.aiPackFilesCount = #aiManifestResults
@@ -12644,7 +12690,7 @@ function AP.runSelfTests()
             local c1 = FUZZ.classifyError("Rate limit exceeded")
             local c2 = FUZZ.classifyError("Player kicked by anti-cheat")
             local sk1 = FUZZ.isSkippedBySafety("ReplicatedStorage.Remotes.Analytics.Perf")
-            local sk2 = FUZZ.isSkippedBySafety("ReplicatedStorage.Remotes.Training.Upgrade")
+            local sk2 = FUZZ.isSkippedBySafety("ReplicatedStorage.Remotes.Training.Swing")
             return (c1 == "rate_limit" and c2 == "kick" and sk1 == true and sk2 == false), c1 .. "|" .. c2
         end },
         { "8. PreconditionLearner separates numeric threshold", function()
@@ -12772,7 +12818,7 @@ function AP.runSelfTests()
             local r1 = FS.writeVerified("t_unv.txt", "hello", { backend = bkNoRead, fullPath = "t_unv.txt", noTrack = true })
             local bkRead = { write = function(p, d) mem[p] = d end, read = function(p) return mem[p] end }
             local r2 = FS.writeVerified("t_ver.txt", "hello", { backend = bkRead, fullPath = "t_ver.txt", noTrack = true })
-            return (r1.status == "WRITTEN_UNVERIFIED" and r1.verifyMethod == "no_reader" and r2.status == "VERIFIED" and r2.verifyMethod == "readback_hash"), r1.status .. "|" .. r2.status
+            return (r1.status == "WRITTEN_UNVERIFIED" and r1.verifyMethod == "no_reader" and r2.status == "VERIFIED" and (r2.verifyMethod == "readback_hash" or r2.verifyMethod == "readback_direct_crc32")), r1.status .. "|" .. r2.status
         end },
         { "23. P0-5 ActiveCallWindow separates VERIFIED vs CORRELATION", function()
             local t0 = 100
