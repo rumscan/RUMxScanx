@@ -14053,9 +14053,9 @@ do
     end)
 end
 
--- TAB 3: LOG (Live Console + ZIP: AI/FULL/OFF + TEST + CALLER: GAME/ALL + LOG: ALL/MERGE + CLEAR)
+-- TAB 3: LOG (Live Console + ZIP + TEST + CALLER + LOG MODE + COPY + CLEAR)
 local logTop = mk("Frame", tabPages.logs, { Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1 })
-label(logTop, "LOG", UDim2.fromOffset(2, 2), UDim2.new(1, -338, 1, 0), 10, PAL.muted, true)
+label(logTop, "LOG", UDim2.fromOffset(2, 2), UDim2.new(1, -354, 1, 0), 10, PAL.muted, true)
 do
     local function styleZipBtn(btn, st, zm)
         btn.Text = "ZIP:" .. tostring(zm)
@@ -14072,7 +14072,7 @@ do
     end
     local initZipMode = (AP.UiSettings and AP.UiSettings.zipMode) or "AI"
     local zipBtn = mk("TextButton", logTop, {
-        AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -276, 0, 0), Size = UDim2.fromOffset(56, 20),
+        AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -296, 0, 0), Size = UDim2.fromOffset(52, 20),
         BackgroundColor3 = PAL.bgSurface, TextColor3 = PAL.greenSoft, Font = Enum.Font.GothamBold,
         TextSize = 9, Text = "ZIP:" .. initZipMode, BorderSizePixel = 0, AutoButtonColor = false,
     })
@@ -14088,32 +14088,67 @@ do
     end)
 end
 local testBtn = mk("TextButton", logTop, {
-    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -216, 0, 0), Size = UDim2.fromOffset(56, 20),
+    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -236, 0, 0), Size = UDim2.fromOffset(56, 20),
     BackgroundColor3 = PAL.bgSurface, TextColor3 = PAL.greenSoft, Font = Enum.Font.GothamBold,
     TextSize = 9, Text = "TEST " .. tostring(AP.SELF_TEST_TOTAL), BorderSizePixel = 0, AutoButtonColor = false,
 })
 rounded(testBtn, 5); border(testBtn, PAL.stroke)
 local initAllCallers = (AP.Spy and AP.Spy.captureAllCallers == true)
 local callerBtn = mk("TextButton", logTop, {
-    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -130, 0, 0), Size = UDim2.fromOffset(82, 20),
+    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -158, 0, 0), Size = UDim2.fromOffset(74, 20),
     BackgroundColor3 = PAL.bgSurface, TextColor3 = initAllCallers and (PAL.amberSoft or PAL.amber) or PAL.textSub, Font = Enum.Font.GothamBold,
-    TextSize = 9, Text = initAllCallers and "CALLER: ALL" or "CALLER: GAME", BorderSizePixel = 0, AutoButtonColor = false,
+    TextSize = 9, Text = initAllCallers and "CALLER:ALL" or "CALLER:GM", BorderSizePixel = 0, AutoButtonColor = false,
 })
 rounded(callerBtn, 5); local callerStroke = border(callerBtn, initAllCallers and (PAL.amberStroke or PAL.amber) or PAL.stroke)
 addConn(callerBtn.Activated, function()
     local on = AP.setCaptureAllCallers(not (AP.Spy and AP.Spy.captureAllCallers))
-    callerBtn.Text = on and "CALLER: ALL" or "CALLER: GAME"
+    callerBtn.Text = on and "CALLER:ALL" or "CALLER:GM"
     callerBtn.TextColor3 = on and (PAL.amberSoft or PAL.amber) or PAL.textSub
     callerStroke.Color = on and (PAL.amberStroke or PAL.amber) or PAL.stroke
 end)
 local modeBtn = mk("TextButton", logTop, {
-    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -50, 0, 0), Size = UDim2.fromOffset(76, 20),
+    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -92, 0, 0), Size = UDim2.fromOffset(62, 20),
     BackgroundColor3 = PAL.bgSurface, TextColor3 = PAL.blueSoft, Font = Enum.Font.GothamBold,
-    TextSize = 9, Text = "LOG: ALL", BorderSizePixel = 0, AutoButtonColor = false,
+    TextSize = 9, Text = "LOG:ALL", BorderSizePixel = 0, AutoButtonColor = false,
 })
 rounded(modeBtn, 5); local modeStroke = border(modeBtn, PAL.stroke)
+do
+    local copyLogBtn = mk("TextButton", logTop, {
+        AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -46, 0, 0), Size = UDim2.fromOffset(42, 20),
+        BackgroundColor3 = PAL.bgSurface, TextColor3 = PAL.greenSoft, Font = Enum.Font.GothamBold,
+        TextSize = 9, Text = "COPY", BorderSizePixel = 0, AutoButtonColor = false,
+    })
+    rounded(copyLogBtn, 5); local copyStroke = border(copyLogBtn, PAL.stroke)
+    addConn(copyLogBtn.Activated, function()
+        local out = {}
+        for _, entry in ipairs(AP.logs or {}) do
+            out[#out + 1] = ("[%s] [%s] %s"):format(tostring(entry.t or ""), tostring(entry.level or "INFO"), tostring(entry.text or ""))
+        end
+        local st = AP.lastSelfTestReport
+        if type(st) == "table" and (tonumber(st.fail) or 0) > 0 and type(st.results) == "table" then
+            out[#out + 1] = ""
+            out[#out + 1] = ("=== SELF-TEST FAILS (%d/%d) ==="):format(tonumber(st.fail) or 0, tonumber(st.total) or 0)
+            for _, r in ipairs(st.results) do
+                if type(r) == "table" and r.status == "FAIL" then
+                    out[#out + 1] = "[FAIL] " .. tostring(r.name) .. " -> " .. tostring(r.detail or "")
+                end
+            end
+        end
+        local okC = copyToClipboard(table.concat(out, "\n"))
+        copyLogBtn.Text = okC and "OK!" or "ERR"
+        copyLogBtn.TextColor3 = okC and PAL.greenMint or PAL.redSoft
+        copyStroke.Color = okC and PAL.accentGreen or PAL.redStroke
+        task.delay(1.4, function()
+            if copyLogBtn and copyLogBtn.Parent then
+                copyLogBtn.Text = "COPY"
+                copyLogBtn.TextColor3 = PAL.greenSoft
+                copyStroke.Color = PAL.stroke
+            end
+        end)
+    end)
+end
 local clearLogBtn = mk("TextButton", logTop, {
-    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0), Size = UDim2.fromOffset(46, 20),
+    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0), Size = UDim2.fromOffset(42, 20),
     BackgroundColor3 = PAL.bgSurface, TextColor3 = PAL.textSub, Font = Enum.Font.GothamBold, TextSize = 9, Text = "CLEAR", BorderSizePixel = 0,
 })
 rounded(clearLogBtn, 5); border(clearLogBtn)
