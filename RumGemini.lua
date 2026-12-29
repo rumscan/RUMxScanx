@@ -1,9 +1,11 @@
 -- =====================================================================
--- RUM AUTO PRO x SCANxGemini V4.2.4 OBSIDIAN HUB (RUM Studio Ready)
+-- RUM AUTO PRO x SCANxGemini V4.2.6 OBSIDIAN HUB (Multi-World, Streaming & Binary Net Pro)
 -- Core Engine: 4-Tier Remote Spy + Direct Hook + Lossless JSONL Spill
 --              Fuzz / Binary-Search Burst / Precondition Learner / SOS
 --              Source Decompiler + Data Modules + Live GC + World/UI Map
 -- Changelog:
+--   * V4.2.6: Precision & Coverage Upgrade (MAP SWEEP grid-sweep fallback + plain {x,y,z}/targetAnchors coords + opt-in HUD TP:OFF/ON toggle; ByteNet/Blink/BridgeNet2/Warp binary packetId & 1-4 byte control-string sub-command extraction; debounced Dynamic Popup button capture during REC; TP RELOAD [LOCAL V4.2.6] vs [GITHUB] HUD source warning; stale placeVersion pruning in UNIVERSE_BLUEPRINT.json)
+--   * V4.2.5: Large-Map & Multi-World / Multi-Place Upgrade (WORLD.cumulativeCache per-chunk accumulation during Map Sweep & REC so StreamingEnabled never loses unloaded chunks; Universe-level merged RUM_AutoPro/Universe_<UniverseId>/UNIVERSE_BLUEPRINT.json + AI/00_UNIVERSE_BLUEPRINT.json; automatic universePlaces discovery via AssetService:GetGamePlacesAsync + DataModules + SourceCode + OnTeleport; queue_on_teleport auto-reload HUD toggle with TELEPORT_HANDOFF auto-REC resume; raised walkAnchorNode caps [250 children/folder, 350 total] + dynamic Boss/NPC/Prompt capture via workspace.DescendantAdded during REC)
 --   * V4.2.4: RUM Studio Lua Deep Compatibility Upgrade (Fix U.redact() corrupting Roblox @ paths to Replica[REDACTED_EMAIL]; fix line-460 Luau syntax bug; add uncalledRemotesCatalog + static callSiteIndex; expand mineStaticSubCommands for wrapper/multiline calls; filter UI/decor noise in WORLD.scanNow + groupedPrompts; add Travel/Vehicle/Gather/Survival domains; export AI/00_STUDIO_BLUEPRINT.json so lightweight ZIP:AI has 100% game intel!)
 --   * V4.2.3: Complex-Game Clarity Upgrade (Telemetry/Anti-Bot filter in Fuzz+GPA+AI+Starter, per-remote incoming quota so 1 spammer never drops others, Sink/Upgrade-aware classifyEconomyRole, expanded LIB_SKIP for Crypto/LibDeflate/Analytics, infra-filtered DataModules ranking, grouped World targetAnchors, compact Brief with tableFields + networkMiddleware + gcKeySummary + uiRemoteHints)
 --   * V4.2.2: Unified Best-of-All Upgrade (Zero-Loss 4000-line yielding Spill Drain, Incremental Pass-2 Disk Validation + Orphan Check with 0 freeze, 3-Mode Persisted ZIP Toggle [AI/FULL/OFF], Adaptive Export Pacing, Richer AI/ Pack [30 subCmd/30 caughtTurns + always-on zonesAndAnchors])
@@ -105,8 +107,8 @@ do
 end
 
 local AP = {
-    VERSION = "4.2.4-obsidian-studio",
-    SELF_TEST_TOTAL = 114,
+    VERSION = "4.2.6-obsidian-multiworld",
+    SELF_TEST_TOTAL = 124,
     PLACE_ID = game.PlaceId,
     UNIVERSE_ID = (function() local ok, v = pcall(function() return game.GameId end); return ok and tonumber(v) or 0 end)(),
     PLACE_VERSION = (function() local ok, v = pcall(function() return game.PlaceVersion end); return ok and tonumber(v) or 0 end)(),
@@ -190,6 +192,7 @@ function AP.probeExecutorCaps()
         setclipboard = hasFn(setclipboard),
         toclipboard = hasFn(toclipboard),
         clipboardAny = hasFn(setclipboard) or hasFn(toclipboard),
+        queue_on_teleport = hasFn(queue_on_teleport) or hasFn(queueonteleport) or (type(syn) == "table" and hasFn(syn.queue_on_teleport)) or (type(fluxus) == "table" and hasFn(fluxus.queue_on_teleport)),
     }
     AP.executorCaps = caps
     return caps
@@ -679,18 +682,22 @@ local FS = { dir = "", placeDir = "", filesWritten = {} }
 AP.Storage = FS
 
 -- Versioned, validated UI-only settings. No external dependencies.
-AP.UiSettings = { schemaVersion = 1, logExpanded = true, maxLogLabels = 120, zipMode = "AI" }
+AP.UiSettings = { schemaVersion = 1, logExpanded = true, maxLogLabels = 120, zipMode = "AI", autoReloadOnTeleport = false, teleportReloadUrl = "" }
 function AP.validateUiSettings(raw)
     raw = type(raw) == "table" and raw or {}
     local max = tonumber(raw.maxLogLabels)
     if not max or max ~= max or max == math.huge or max == -math.huge then max = 120 end
     local zm = tostring(raw.zipMode or "AI"):upper()
     if zm ~= "AI" and zm ~= "FULL" and zm ~= "OFF" then zm = "AI" end
+    local tpUrl = type(raw.teleportReloadUrl) == "string" and raw.teleportReloadUrl:sub(1, 300) or ""
     return {
         schemaVersion = 1,
         logExpanded = type(raw.logExpanded) ~= "boolean" or raw.logExpanded,
         maxLogLabels = math.floor(math.max(30, math.min(200, max))),
         zipMode = zm,
+        autoReloadOnTeleport = (raw.autoReloadOnTeleport == true),
+        teleportReloadUrl = tpUrl,
+        mapSweepAllowTeleport = (raw.mapSweepAllowTeleport == true),
     }
 end
 function AP.loadUiSettings()
@@ -806,6 +813,30 @@ function FS.placePathFor(filename)
     local _, pd = FS.ensureDir()
     if pd ~= "" then return pd .. "/" .. filename end
     return "Place_" .. tostring(AP.PLACE_ID) .. "_" .. filename
+end
+
+function FS.ensureUniverseDir()
+    if type(FS.universeDir) == "string" and FS.universeDir ~= "" then return FS.universeDir end
+    local c = FS.caps()
+    local uKey = (tonumber(AP.UNIVERSE_ID) and tonumber(AP.UNIVERSE_ID) > 0) and tostring(AP.UNIVERSE_ID) or ("Place_" .. tostring(AP.PLACE_ID))
+    if c.makefolder and c.isfolder then
+        local d1 = AP.ROOT_FOLDER
+        local dU = d1 .. "/Universe_" .. uKey
+        local ok = pcall(function()
+            if not isfolder(d1) then makefolder(d1) end
+            if not isfolder(dU) then makefolder(dU) end
+        end)
+        if ok then FS.universeDir = dU; return dU end
+    end
+    FS.universeDir = ""
+    return ""
+end
+
+function FS.universePathFor(filename)
+    local ud = FS.ensureUniverseDir()
+    if ud ~= "" then return ud .. "/" .. filename end
+    local uKey = (tonumber(AP.UNIVERSE_ID) and tonumber(AP.UNIVERSE_ID) > 0) and tostring(AP.UNIVERSE_ID) or ("Place_" .. tostring(AP.PLACE_ID))
+    return "Universe_" .. uKey .. "_" .. filename
 end
 
 function FS.writeVerified(filename, text, opts)
@@ -2334,13 +2365,30 @@ function SER.extractSubCommand(argsTbl)
     local t1 = typeof(v1)
     if t1 == "string" and #v1 >= 1 and #v1 <= 48 and not v1:find("[%c]") then
         return v1, "arg1_string"
+    elseif t1 == "string" and #v1 >= 1 and #v1 <= 4 and v1:find("[%c]") then
+        -- V4.2.6: BridgeNet2 / Warp 1-4 byte binary control-char packet identifiers
+        local hexParts = {}
+        for bi = 1, math.min(#v1, 2) do hexParts[bi] = string.format("%02X", string.byte(v1, bi)) end
+        return "bin_0x" .. table.concat(hexParts), "arg1_binary_id"
     elseif t1 == "number" and v1 == math.floor(v1) and v1 >= 0 and v1 <= 4096 and n >= 2 then
         return "op_" .. tostring(v1), "arg1_opcode"
     elseif t1 == "buffer" then
         local bi = SER.inspectBufferDeep(v1)
         if bi and bi.asciiToken then return "buf_" .. bi.asciiToken, "arg1_buffer_ascii"
-        elseif bi and bi.u8 ~= nil then return string.format("buf_0x%02X", bi.u8), "arg1_buffer_u8" end
+        elseif bi and bi.u8 ~= nil then
+            local lenTag = (bi.len and bi.len > 1) and ("_L" .. tostring(math.min(bi.len, 999))) or ""
+            return string.format("buf_0x%02X%s", bi.u8, lenTag), "arg1_buffer_u8"
+        end
     elseif t1 == "table" then
+        -- V4.2.6: Unwrap table-wrapped buffer packets (e.g., BridgeNet2 / ByteNet batched frames)
+        local inner1 = rawget(v1, 1)
+        if typeof(inner1) == "buffer" then
+            local bi = SER.inspectBufferDeep(inner1)
+            if bi and bi.asciiToken then return "tbuf_" .. bi.asciiToken, "arg1_table_buffer"
+            elseif bi and bi.u8 ~= nil then return string.format("tbuf_0x%02X", bi.u8), "arg1_table_buffer" end
+        elseif type(inner1) == "string" and #inner1 >= 1 and #inner1 <= 2 and inner1:find("[%c]") then
+            return string.format("tbin_0x%02X", string.byte(inner1, 1)), "arg1_table_binary_id"
+        end
         for _, k in ipairs(SUBCMD_KEYS) do
             local val = rawget(v1, k)
             if type(val) == "string" and #val >= 1 and #val <= 48 and not val:find("[%c]") then return val, "table:" .. k
@@ -5206,6 +5254,27 @@ function REC.start()
             rConn(obj:GetPropertyChangedSignal("Enabled"), function()
                 REC.push("screenToggle", sgPath, { enabled = obj.Enabled })
                 TRACK.onScreenToggle(sgPath, obj.Enabled)
+                if obj.Enabled and AP.UiMap and AP.UiMap.capturePopupButtons then
+                    task.defer(function()
+                        if REC.active and not AP.closed and obj and obj.Parent and obj.Enabled then
+                            pcall(AP.UiMap.capturePopupButtons, obj)
+                        end
+                    end)
+                end
+            end)
+        elseif (obj:IsA("Frame") or obj:IsA("ImageLabel")) and obj.Parent and obj.Parent:IsA("ScreenGui") then
+            hooked[obj] = true
+            local fPath = U.safePath(obj)
+            rConn(obj:GetPropertyChangedSignal("Visible"), function()
+                if not REC.active or AP.closed then return end
+                if obj.Visible and AP.UiMap and AP.UiMap.capturePopupButtons then
+                    REC.push("popupFrameShown", fPath, { name = obj.Name })
+                    task.defer(function()
+                        if REC.active and not AP.closed and obj and obj.Parent and obj.Visible then
+                            pcall(AP.UiMap.capturePopupButtons, obj)
+                        end
+                    end)
+                end
             end)
         end
     end
@@ -5214,9 +5283,74 @@ function REC.start()
     local okPPS, pps = pcall(function() return game:GetService("ProximityPromptService") end)
     if okPPS and pps then
         rConn(pps.PromptTriggered, function(prompt, plr)
-            if plr == nil or plr == LocalPlayer then REC.push("promptTriggered", U.safePath(prompt), { actionText = prompt.ActionText, objectText = prompt.ObjectText }) end
+            if plr == nil or plr == LocalPlayer then
+                if AP.World and AP.World.recordDynamicInstance then pcall(AP.World.recordDynamicInstance, prompt, "prompt_triggered") end
+                REC.push("promptTriggered", U.safePath(prompt), { actionText = prompt.ActionText, objectText = prompt.ObjectText })
+            end
         end)
     end
+
+    -- V4.2.5: Capture dynamically spawned Bosses/NPCs, ProximityPrompts, and Portal TouchPads during REC
+    if workspace and workspace.DescendantAdded then
+        local dynSeen = {}
+        rConn(workspace.DescendantAdded, function(obj)
+            if not REC.active or AP.closed or typeof(obj) ~= "Instance" then return end
+            local okCls, isPrompt, isHum, isTouch, isClick = pcall(function()
+                return obj:IsA("ProximityPrompt"), obj:IsA("Humanoid"), obj:IsA("TouchTransmitter"), obj:IsA("ClickDetector")
+            end)
+            if not okCls or not (isPrompt or isHum or isTouch or isClick) then return end
+            if isClick and not hooked[obj] then
+                hooked[obj] = true
+                rConn(obj.MouseClick, function(plr)
+                    if REC.active and (plr == nil or plr == LocalPlayer) then
+                        REC.push("clickDetector", U.safePath(obj), { parentName = obj.Parent and obj.Parent.Name or "?" })
+                    end
+                end)
+                return
+            end
+            task.defer(function()
+                if not REC.active or AP.closed or not obj or not obj.Parent then return end
+                if AP.World and AP.World.recordDynamicInstance then
+                    local kind, rec = AP.World.recordDynamicInstance(obj, "rec_dynamic")
+                    if kind and rec and rec.path and not dynSeen[rec.path] then
+                        dynSeen[rec.path] = true
+                        if kind == "npc" and rec.isBoss then
+                            REC.push("dynamicBossSpawn", rec.path, { name = rec.name, maxHealth = rec.maxHealth, pos = rec.pos })
+                        elseif kind == "prompt" then
+                            REC.push("dynamicPromptSpawn", rec.path, { actionText = rec.actionText, objectText = rec.objectText, pos = rec.pos })
+                        end
+                    end
+                end
+            end)
+        end)
+    end
+
+    -- V4.2.5: Periodic StreamingEnabled chunk sampler while moving during REC (generation-guarded)
+    REC._streamGen = (REC._streamGen or 0) + 1
+    local myStreamGen = REC._streamGen
+    task.spawn(function()
+        local lastSamplePos = nil
+        if AP.World and AP.World.captureNearbyStreamChunk then
+            pcall(AP.World.captureNearbyStreamChunk, "rec_start")
+        end
+        while REC.active and REC._streamGen == myStreamGen and not AP.closed do
+            task.wait(3.5)
+            if not REC.active or REC._streamGen ~= myStreamGen or AP.closed then break end
+            local curPos = nil
+            pcall(function()
+                local ch = LocalPlayer and LocalPlayer.Character
+                local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+                if hrp then curPos = hrp.Position end
+            end)
+            local movedEnough = (curPos ~= nil) and (lastSamplePos == nil or (curPos - lastSamplePos).Magnitude >= 25)
+            if movedEnough then
+                lastSamplePos = curPos
+                if AP.World and AP.World.captureNearbyStreamChunk then
+                    pcall(AP.World.captureNearbyStreamChunk, "rec_move")
+                end
+            end
+        end
+    end)
     local lastCaughtBeforeSnap = nil
     local lastCaughtBeforePos = nil
     local lastCaughtBeforeGui = nil
@@ -5296,22 +5430,29 @@ function REC.start()
         end)
     end
     -- Keep pre-Caught snapshot fresh whenever any remote is sent or any stat changes
-    local ls = LocalPlayer:FindFirstChild("leaderstats")
-    if ls then
-        for _, v in ipairs(ls:GetChildren()) do
-            if v:IsA("ValueBase") then
-                attachCaughtWatcher(v)
-                local prev = v.Value
-                rConn(v:GetPropertyChangedSignal("Value"), function()
-                    local cur = v.Value
-                    REC.push("statChanged", "leaderstats." .. v.Name, { before = prev, after = cur })
-                    prev = cur
-                    refreshCaughtPreBuffer()
-                end)
-            end
-        end
-        rConn(ls.ChildAdded, attachCaughtWatcher)
+    local function bindLeaderstatVal(v)
+        if typeof(v) ~= "Instance" or not v:IsA("ValueBase") or hooked[v] then return end
+        attachCaughtWatcher(v)
+        hooked[v] = true
+        local prev = v.Value
+        rConn(v:GetPropertyChangedSignal("Value"), function()
+            if not REC.active or AP.closed then return end
+            local cur = v.Value
+            REC.push("statChanged", "leaderstats." .. v.Name, { before = prev, after = cur })
+            prev = cur
+            refreshCaughtPreBuffer()
+        end)
     end
+    local function bindLeaderstatsFolder(ls)
+        if not ls or hooked[ls] then return end
+        hooked[ls] = true
+        for _, v in ipairs(ls:GetChildren()) do bindLeaderstatVal(v) end
+        rConn(ls.ChildAdded, bindLeaderstatVal)
+    end
+    bindLeaderstatsFolder(LocalPlayer:FindFirstChild("leaderstats"))
+    rConn(LocalPlayer.ChildAdded, function(ch)
+        if ch.Name == "leaderstats" then bindLeaderstatsFolder(ch) end
+    end)
     rConn(LocalPlayer.DescendantAdded, function(d)
         if d:IsA("ValueBase") and tostring(d.Name):lower() == "caught" then
             attachCaughtWatcher(d)
@@ -5374,7 +5515,7 @@ function REC.start()
         pcall(STATE.calibratePassiveNoise, 1.2)
     end)
     task.spawn(function()
-        while REC.active and not AP.closed do
+        while REC.active and REC._streamGen == myStreamGen and not AP.closed do
             refreshCaughtPreBuffer()
             task.wait(0.6)
         end
@@ -5423,7 +5564,7 @@ function REC.start()
     -- Multi-source inventory diff polling (1.5s) + lightweight Minigame UI motion sampler
     TRACK.lastMultiInvByKey = TRACK.captureMultiSourceInventory().byKey
     task.spawn(function()
-        while REC.active and not AP.closed do
+        while REC.active and REC._streamGen == myStreamGen and not AP.closed do
             pcall(TRACK.diffMultiSourceInventory)
             task.wait(1.5)
         end
@@ -5487,6 +5628,7 @@ end
 function REC.stop()
     if not REC.active then return end
     REC.active = false
+    REC._streamGen = (REC._streamGen or 0) + 1
     for _, c in ipairs(REC.conns) do pcall(function() c:Disconnect() end) end
     REC.conns = {}
     logMsg("INFO", ("Da DUNG Playtest (%d su kien | %d Remote out | %d in)."):format(#REC.events, SPY.stats.outCalls, SPY.stats.inEvents))
@@ -6256,7 +6398,12 @@ function GC_SCAN.scanNow()
     return GC_SCAN.lastReport
 end
 
-local WORLD = { lastReport = nil }
+local WORLD = {
+    lastReport = nil,
+    cumulativeCache = nil,
+    ANCHOR_CHILD_CAP = 250,
+    ANCHOR_MAX_TOTAL = 350,
+}
 AP.World = WORLD
 local function posOf(inst)
     local ok, p = pcall(function()
@@ -6273,15 +6420,291 @@ local function posOf(inst)
     return (ok and typeof(p) == "Vector3") and { x = U.round(p.X, 1), y = U.round(p.Y, 1), z = U.round(p.Z, 1) } or nil
 end
 
-function WORLD.scanNow()
-    WORLD._promptGroups = {}
+-- V4.2.5: Cumulative Chunk Cache (preserves unloaded StreamingEnabled chunks across Map Sweep & REC)
+function WORLD.resetCumulativeCache()
+    WORLD.cumulativeCache = {
+        placeId = AP.PLACE_ID,
+        streamingEnabled = (function() local ok, v = pcall(function() return workspace.StreamingEnabled end); return ok and (v == true) or false end)(),
+        snapshots = 0,
+        dynamicNpcs = 0,
+        dynamicPrompts = 0,
+        npcsByPath = {}, npcsCount = 0,
+        promptsByPath = {}, promptsCount = 0,
+        clicksByPath = {}, clicksCount = 0,
+        touchPadsByPath = {}, touchPadsCount = 0,
+        spawnsByPath = {}, spawnsCount = 0,
+        tagsByName = {}, tagsCount = 0,
+        zonesByName = {}, zonesCount = 0,
+        anchorsByPath = {}, anchorsCount = 0,
+        topFoldersByName = {},
+        promptGroups = {},
+    }
+    return WORLD.cumulativeCache
+end
+
+function WORLD.ensureCumulativeCache()
+    if type(WORLD.cumulativeCache) ~= "table" or WORLD.cumulativeCache.placeId ~= AP.PLACE_ID then
+        return WORLD.resetCumulativeCache()
+    end
+    return WORLD.cumulativeCache
+end
+
+function WORLD.mergeSnapshotIntoCache(snap, sourceTag)
+    local cache = WORLD.ensureCumulativeCache()
+    if type(snap) ~= "table" then return cache end
+    cache.snapshots = (cache.snapshots or 0) + 1
+    local srcTag = tostring(sourceTag or "scan")
+
+    for _, npc in ipairs(snap.npcsAndMobs or {}) do
+        if type(npc) == "table" and npc.path then
+            local ex = cache.npcsByPath[npc.path]
+            if not ex then
+                if cache.npcsCount < 600 then
+                    npc.source = npc.source or srcTag
+                    cache.npcsByPath[npc.path] = npc
+                    cache.npcsCount = cache.npcsCount + 1
+                end
+            else
+                if npc.pos then ex.pos = npc.pos end
+                if npc.health then ex.health = npc.health end
+                if npc.maxHealth and (not ex.maxHealth or npc.maxHealth > ex.maxHealth) then ex.maxHealth = npc.maxHealth end
+                if npc.isBoss then ex.isBoss = true end
+                if npc.dynamicSpawn then ex.dynamicSpawn = true end
+            end
+        end
+    end
+
+    for _, pr in ipairs(snap.proximityPrompts or {}) do
+        if type(pr) == "table" and pr.path then
+            local ex = cache.promptsByPath[pr.path]
+            if not ex then
+                if cache.promptsCount < 800 then
+                    pr.source = pr.source or srcTag
+                    cache.promptsByPath[pr.path] = pr
+                    cache.promptsCount = cache.promptsCount + 1
+                end
+            else
+                if pr.pos then ex.pos = pr.pos end
+                if pr.enabled ~= nil then ex.enabled = pr.enabled end
+            end
+            local objTxt = tostring(pr.objectText or "")
+            local actTxt = tostring(pr.actionText or "")
+            local leafNm = tostring(pr.name or pr.path:match("([^%.]+)$") or "Prompt")
+            local lbl = (objTxt ~= "" and objTxt) or (actTxt ~= "" and actTxt) or leafNm
+            local lblKey = lbl:lower() .. "|" .. leafNm:lower()
+            local g = cache.promptGroups[lblKey]
+            if not g then
+                g = { label = lbl, actionText = actTxt, objectText = objTxt, name = leafNm, samplePath = pr.path, count = 0, samplePositions = {}, _paths = {} }
+                cache.promptGroups[lblKey] = g
+            end
+            if not g._paths[pr.path] then
+                g._paths[pr.path] = true
+                g.count = g.count + 1
+                if pr.pos and #g.samplePositions < 8 then g.samplePositions[#g.samplePositions + 1] = pr.pos end
+            end
+        end
+    end
+
+    for _, cl in ipairs(snap.clickDetectors or {}) do
+        if type(cl) == "table" and cl.path and not cache.clicksByPath[cl.path] and cache.clicksCount < 400 then
+            cl.source = cl.source or srcTag
+            cache.clicksByPath[cl.path] = cl
+            cache.clicksCount = cache.clicksCount + 1
+        end
+    end
+
+    for _, tp in ipairs(snap.touchPadsAndPortals or {}) do
+        if type(tp) == "table" and tp.path and not cache.touchPadsByPath[tp.path] and cache.touchPadsCount < 500 then
+            tp.source = tp.source or srcTag
+            cache.touchPadsByPath[tp.path] = tp
+            cache.touchPadsCount = cache.touchPadsCount + 1
+        end
+    end
+
+    for _, sp in ipairs(snap.spawnLocations or {}) do
+        if type(sp) == "table" and sp.path and not cache.spawnsByPath[sp.path] and cache.spawnsCount < 80 then
+            cache.spawnsByPath[sp.path] = sp
+            cache.spawnsCount = cache.spawnsCount + 1
+        end
+    end
+
+    for _, tf in ipairs(snap.workspaceTopFolders or {}) do
+        if type(tf) == "table" and tf.name then
+            local ex = cache.topFoldersByName[tf.name]
+            if not ex or (tf.childCount or 0) > (ex.childCount or 0) then
+                cache.topFoldersByName[tf.name] = tf
+            end
+        end
+    end
+
+    for _, zn in ipairs(snap.detectedZones or {}) do
+        if type(zn) == "table" and zn.name then
+            local ex = cache.zonesByName[zn.name]
+            if not ex then
+                if cache.zonesCount < 120 then
+                    cache.zonesByName[zn.name] = zn
+                    cache.zonesCount = cache.zonesCount + 1
+                end
+            else
+                if (zn.childCount or 0) > (ex.childCount or 0) then ex.childCount = zn.childCount end
+                if zn.pos and not ex.pos then ex.pos = zn.pos end
+            end
+        end
+    end
+
+    for _, tg in ipairs(snap.collectionTags or {}) do
+        if type(tg) == "table" and tg.tag then
+            local ex = cache.tagsByName[tg.tag]
+            if not ex then
+                if cache.tagsCount < 180 then
+                    local sMap = {}
+                    for _, s in ipairs(tg.samples or {}) do
+                        if type(s) == "table" and s.path then sMap[s.path] = s end
+                    end
+                    cache.tagsByName[tg.tag] = { tag = tg.tag, count = tg.count or 0, samplesByPath = sMap }
+                    cache.tagsCount = cache.tagsCount + 1
+                end
+            else
+                if (tg.count or 0) > (ex.count or 0) then ex.count = tg.count end
+                for _, s in ipairs(tg.samples or {}) do
+                    if type(s) == "table" and s.path and not ex.samplesByPath[s.path] and U.count(ex.samplesByPath) < 8 then
+                        ex.samplesByPath[s.path] = s
+                    end
+                end
+            end
+        end
+    end
+
+    for _, anc in ipairs(snap.targetAnchors or {}) do
+        if type(anc) == "table" and anc.path and not cache.anchorsByPath[anc.path] and cache.anchorsCount < WORLD.ANCHOR_MAX_TOTAL then
+            cache.anchorsByPath[anc.path] = anc
+            cache.anchorsCount = cache.anchorsCount + 1
+        end
+    end
+
+    return cache
+end
+
+function WORLD.recordDynamicInstance(inst, sourceTag)
+    if typeof(inst) ~= "Instance" or AP.closed then return nil end
+    local cache = WORLD.ensureCumulativeCache()
+    local myChar = LocalPlayer and LocalPlayer.Character
+    local srcTag = tostring(sourceTag or "dynamic")
+    if inst:IsA("Humanoid") then
+        local mdl = inst.Parent
+        if mdl and mdl:IsA("Model") and mdl ~= myChar then
+            local okP, owner = pcall(function() return Players:GetPlayerFromCharacter(mdl) end)
+            if not (okP and owner ~= nil) then
+                local p = posOf(mdl)
+                local mPath = U.safePath(mdl)
+                if p and mPath then
+                    local ln = mdl.Name:lower()
+                    local isBoss = (ln:find("boss", 1, true) ~= nil) or (ln:find("raid", 1, true) ~= nil) or (ln:find("elite", 1, true) ~= nil) or (ln:find("worldboss", 1, true) ~= nil) or ((tonumber(inst.MaxHealth) or 0) >= 5000)
+                    local rec = { name = mdl.Name, path = mPath, pos = p, health = U.round(inst.Health, 1), maxHealth = U.round(inst.MaxHealth, 1), isBoss = isBoss, source = srcTag, dynamicSpawn = true }
+                    local isNew = (cache.npcsByPath[mPath] == nil)
+                    WORLD.mergeSnapshotIntoCache({ npcsAndMobs = { rec } }, srcTag)
+                    if isNew then cache.dynamicNpcs = (cache.dynamicNpcs or 0) + 1 end
+                    return "npc", rec
+                end
+            end
+        end
+    elseif inst:IsA("ProximityPrompt") then
+        local pp = U.safePath(inst)
+        if pp and not pp:lower():find("profileview", 1, true) then
+            local rec = { name = inst.Name, path = pp, pos = posOf(inst), enabled = inst.Enabled, actionText = inst.ActionText, objectText = inst.ObjectText, holdDuration = U.round(inst.HoldDuration, 2), maxDistance = U.round(inst.MaxActivationDistance, 1), source = srcTag, dynamicSpawn = true }
+            local isNew = (cache.promptsByPath[pp] == nil)
+            WORLD.mergeSnapshotIntoCache({ proximityPrompts = { rec } }, srcTag)
+            if isNew then cache.dynamicPrompts = (cache.dynamicPrompts or 0) + 1 end
+            return "prompt", rec
+        end
+    elseif inst:IsA("TouchTransmitter") then
+        local part = inst.Parent
+        if part and part:IsA("BasePart") and (not myChar or not part:IsDescendantOf(myChar)) then
+            local path = U.safePath(part)
+            if path and not path:find("Terrain", 1, true) then
+                local rec = { name = part.Name, path = path, pos = posOf(part), size = { x = U.round(part.Size.X, 1), y = U.round(part.Size.Y, 1), z = U.round(part.Size.Z, 1) }, source = srcTag, dynamicSpawn = true }
+                WORLD.mergeSnapshotIntoCache({ touchPadsAndPortals = { rec } }, srcTag)
+                return "touchpad", rec
+            end
+        end
+    end
+    return nil
+end
+
+function WORLD.captureNearbyStreamChunk(sourceTag)
+    if WORLD._scanning then return WORLD.lastReport end
+    return WORLD.scanNow({ lightweight = true, skipAnchors = true, silent = true, sourceTag = sourceTag or "stream_chunk" })
+end
+
+function WORLD.buildReportFromCache()
+    local cache = WORLD.ensureCumulativeCache()
+    local npcs, prompts, clicks, touchPads, spawns, topFolders, zones, tagSummary, targetAnchors = {}, {}, {}, {}, {}, {}, {}, {}, {}
+    for _, v in pairs(cache.npcsByPath) do npcs[#npcs + 1] = v end
+    for _, v in pairs(cache.promptsByPath) do prompts[#prompts + 1] = v end
+    for _, v in pairs(cache.clicksByPath) do clicks[#clicks + 1] = v end
+    for _, v in pairs(cache.touchPadsByPath) do touchPads[#touchPads + 1] = v end
+    for _, v in pairs(cache.spawnsByPath) do spawns[#spawns + 1] = v end
+    for _, v in pairs(cache.topFoldersByName) do topFolders[#topFolders + 1] = v end
+    for _, v in pairs(cache.zonesByName) do zones[#zones + 1] = v end
+    for _, v in pairs(cache.anchorsByPath) do targetAnchors[#targetAnchors + 1] = v end
+    for _, tg in pairs(cache.tagsByName) do
+        local samples = {}
+        for _, s in pairs(tg.samplesByPath or {}) do
+            if #samples < 6 then samples[#samples + 1] = s end
+        end
+        tagSummary[#tagSummary + 1] = { tag = tg.tag, count = tg.count, samples = samples }
+    end
+    table.sort(tagSummary, function(a, b) return (a.count or 0) > (b.count or 0) end)
+    -- Clean _promptGroups without internal _paths set
+    local cleanGroups = {}
+    for k, g in pairs(cache.promptGroups or {}) do
+        cleanGroups[k] = {
+            label = g.label, actionText = g.actionText, objectText = g.objectText,
+            name = g.name, samplePath = g.samplePath, count = g.count,
+            samplePositions = g.samplePositions,
+        }
+    end
+    WORLD._promptGroups = cleanGroups
+    local groupedPromptsArr = {}
+    for _, g in pairs(cleanGroups) do groupedPromptsArr[#groupedPromptsArr + 1] = g end
+    table.sort(groupedPromptsArr, function(a, b) return (a.count or 0) > (b.count or 0) end)
+    WORLD.lastReport = {
+        schema = "RUM_AUTOPRO_WORLD_MAP_V2_5", capturedAtUtc = U.utc(),
+        streamingEnabled = cache.streamingEnabled,
+        cumulativeStats = {
+            snapshots = cache.snapshots or 0,
+            dynamicNpcs = cache.dynamicNpcs or 0,
+            dynamicPrompts = cache.dynamicPrompts or 0,
+        },
+        fireCapabilities = {
+            fireproximityprompt = type(fireproximityprompt) == "function",
+            fireclickdetector = type(fireclickdetector) == "function",
+            firetouchinterest = type(firetouchinterest) == "function",
+        },
+        counts = { npcs = #npcs, prompts = #prompts, clickDetectors = #clicks, touchPads = #touchPads, spawns = #spawns, tags = #tagSummary, zones = #zones, targetAnchors = #targetAnchors },
+        workspaceTopFolders = topFolders, detectedZones = zones, collectionTags = tagSummary, targetAnchors = targetAnchors,
+        npcsAndMobs = npcs, proximityPrompts = prompts, groupedPrompts = groupedPromptsArr, clickDetectors = clicks, touchPadsAndPortals = touchPads, spawnLocations = spawns,
+    }
+    return WORLD.lastReport
+end
+
+function WORLD.scanNow(opts)
+    opts = opts or {}
+    if WORLD._scanning and opts.lightweight then
+        return WORLD.lastReport or WORLD.buildReportFromCache()
+    end
+    WORLD._scanning = true
+    local okRun, resOrErr = pcall(function()
+    local lightweight = (opts.lightweight == true)
+    local skipAnchors = (opts.skipAnchors == true)
+    local yieldEvery = lightweight and 600 or 1000
     local npcs, prompts, clicks, touchPads, spawns, topFolders = {}, {}, {}, {}, {}, {}
     local myChar = LocalPlayer.Character
     local okW, desc = pcall(function() return workspace:GetDescendants() end)
     if okW and type(desc) == "table" then
         for i, obj in ipairs(desc) do
             if AP.closed then break end
-            if obj:IsA("Humanoid") and #npcs < 200 then
+            if obj:IsA("Humanoid") and #npcs < 350 then
                 local mdl = obj.Parent
                 if mdl and mdl:IsA("Model") and mdl ~= myChar then
                     local okP, owner = pcall(function() return Players:GetPlayerFromCharacter(mdl) end)
@@ -6296,63 +6719,24 @@ function WORLD.scanNow()
             elseif obj:IsA("ProximityPrompt") then
                 local pp = U.safePath(obj)
                 if not pp:lower():find("profileview", 1, true) then
-                    local recP = { path = pp, pos = posOf(obj), enabled = obj.Enabled, actionText = obj.ActionText, objectText = obj.ObjectText, holdDuration = U.round(obj.HoldDuration, 2), maxDistance = U.round(obj.MaxActivationDistance, 1) }
-                    if #prompts < 250 then prompts[#prompts + 1] = recP end
-                    WORLD._promptGroups = WORLD._promptGroups or {}
-                    local lblKey = ((obj.ObjectText ~= "" and obj.ObjectText) or (obj.ActionText ~= "" and obj.ActionText) or obj.Name):lower() .. "|" .. obj.Name:lower()
-                    local g = WORLD._promptGroups[lblKey]
-                    if not g then
-                        g = { label = (obj.ObjectText ~= "" and obj.ObjectText) or (obj.ActionText ~= "" and obj.ActionText) or obj.Name, actionText = obj.ActionText, objectText = obj.ObjectText, name = obj.Name, samplePath = pp, count = 0, samplePositions = {} }
-                        WORLD._promptGroups[lblKey] = g
-                    end
-                    g.count = g.count + 1
-                    if recP.pos and #g.samplePositions < 5 then g.samplePositions[#g.samplePositions + 1] = recP.pos end
+                    local recP = { name = obj.Name, path = pp, pos = posOf(obj), enabled = obj.Enabled, actionText = obj.ActionText, objectText = obj.ObjectText, holdDuration = U.round(obj.HoldDuration, 2), maxDistance = U.round(obj.MaxActivationDistance, 1) }
+                    if #prompts < 450 then prompts[#prompts + 1] = recP end
                 end
-            elseif obj:IsA("ClickDetector") and #clicks < 200 then
+            elseif obj:IsA("ClickDetector") and #clicks < 250 then
                 clicks[#clicks + 1] = { path = U.safePath(obj), parentName = obj.Parent and obj.Parent.Name or "?", pos = posOf(obj), maxDistance = U.round(obj.MaxActivationDistance, 1) }
-            elseif obj:IsA("TouchTransmitter") and #touchPads < 250 then
+            elseif obj:IsA("TouchTransmitter") and #touchPads < 350 then
                 local part = obj.Parent
                 if part and part:IsA("BasePart") and (not myChar or not part:IsDescendantOf(myChar)) then
                     local path = U.safePath(part)
                     if not path:find("Terrain", 1, true) then touchPads[#touchPads + 1] = { name = part.Name, path = path, pos = posOf(part), size = { x = U.round(part.Size.X, 1), y = U.round(part.Size.Y, 1), z = U.round(part.Size.Z, 1) } } end
                 end
-            elseif obj:IsA("SpawnLocation") and #spawns < 40 then
+            elseif obj:IsA("SpawnLocation") and #spawns < 60 then
                 spawns[#spawns + 1] = { name = obj.Name, path = U.safePath(obj), pos = posOf(obj), enabled = obj.Enabled }
             end
-            if i % 1000 == 0 then task.wait() end
+            if i % yieldEvery == 0 then task.wait() end
         end
     end
-    for _, ch in ipairs(workspace:GetChildren()) do
-        if ch:IsA("Folder") or ch:IsA("Model") then
-            local okP, owner = pcall(function() return ch:IsA("Model") and Players:GetPlayerFromCharacter(ch) or nil end)
-            if not (okP and owner ~= nil) then topFolders[#topFolders + 1] = { name = ch.Name, className = ch.ClassName, childCount = #ch:GetChildren() } end
-        end
-    end
-    local tagSummary, zones = {}, {}
-    local UI_DECOR_TAG_NOISE = { "gui-", "text-", "auto-", "align-", "size-", "position-", "anchor-", "data-testid", "padding-", "bg-", "radius-", "wd_", "decor", "fpsslim", "groundshadow", "mappass", "streamatomic", "brushtool", "opt_zfix", "placelighting", "skincolor", "lookface", "noface", "nightlamp", "clothsway", "indestructible", "cw_lod" }
-    local function isNoiseTag(tg)
-        local l = tostring(tg or ""):lower()
-        for _, bad in ipairs(UI_DECOR_TAG_NOISE) do if l:find(bad, 1, true) then return true end end
-        return false
-    end
-    local okAllT, tags = pcall(function() return CollectionService:GetAllTags() end)
-    if okAllT and type(tags) == "table" then
-        for _, tag in ipairs(tags) do
-            if #tagSummary >= 120 then break end
-            if not isNoiseTag(tag) then
-                local okG, tagged = pcall(function() return CollectionService:GetTagged(tag) end)
-                if okG and type(tagged) == "table" and #tagged > 0 then
-                    local samples = {}
-                    for ti = 1, math.min(#tagged, 5) do
-                        local inst = tagged[ti]
-                        samples[ti] = { name = inst.Name, className = inst.ClassName, path = U.safePath(inst), pos = posOf(inst) }
-                    end
-                    tagSummary[#tagSummary + 1] = { tag = tag, count = #tagged, samples = samples }
-                end
-            end
-        end
-        table.sort(tagSummary, function(a, b) return a.count > b.count end)
-    end
+    local tagSummary, zones, targetAnchors = {}, {}, {}
     local function readSafeAttrs(inst)
         local out, cnt = {}, 0
         local okA, raw = pcall(function() return inst:GetAttributes() end)
@@ -6366,11 +6750,12 @@ function WORLD.scanNow()
         end
         return (cnt > 0) and out or nil
     end
-    local zoneKw = { "world", "zone", "island", "area", "stage", "map", "dungeon", "raid", "boss", "arena", "plot", "farm", "mine", "shop", "egg", "spawn", "lobby", "mob", "enem", "npc" }
+    local zoneKw = { "world", "zone", "island", "area", "stage", "map", "dungeon", "raid", "boss", "arena", "plot", "farm", "mine", "shop", "egg", "spawn", "lobby", "mob", "enem", "npc", "portal", "gate", "shrine", "realm" }
     for _, ch in ipairs(workspace:GetChildren()) do
         if ch:IsA("Folder") or ch:IsA("Model") then
             local okP, owner = pcall(function() return ch:IsA("Model") and Players:GetPlayerFromCharacter(ch) or nil end)
             if not (okP and owner ~= nil) then
+                topFolders[#topFolders + 1] = { name = ch.Name, className = ch.ClassName, childCount = #ch:GetChildren() }
                 local ln = ch.Name:lower()
                 for _, kw in ipairs(zoneKw) do
                     if ln:find(kw, 1, true) then
@@ -6381,23 +6766,51 @@ function WORLD.scanNow()
             end
         end
     end
-    -- V4.2.1 Deep On-Demand Target/Stand/Zone Anchors (walks up to depth 3 inside map/world/zone/target folders)
-    local targetAnchors, anchorSeen = {}, {}
-    local anchorKw = { "mob", "enem", "pet", "animal", "target", "boss", "farm", "stage", "stand", "shoot", "range", "egg", "shop", "zone", "station", "pad", "npc", "ore", "tree", "crop", "drop" }
-    local containerKw = { "map", "world", "island", "area", "arena", "dungeon", "raid", "lobby", "plot", "folder", "spawn" }
+    if not lightweight then
+        local UI_DECOR_TAG_NOISE = { "gui-", "text-", "auto-", "align-", "size-", "position-", "anchor-", "data-testid", "padding-", "bg-", "radius-", "wd_", "decor", "fpsslim", "groundshadow", "mappass", "streamatomic", "brushtool", "opt_zfix", "placelighting", "skincolor", "lookface", "noface", "nightlamp", "clothsway", "indestructible", "cw_lod" }
+        local function isNoiseTag(tg)
+            local l = tostring(tg or ""):lower()
+            for _, bad in ipairs(UI_DECOR_TAG_NOISE) do if l:find(bad, 1, true) then return true end end
+            return false
+        end
+        local okAllT, tags = pcall(function() return CollectionService:GetAllTags() end)
+        if okAllT and type(tags) == "table" then
+            for _, tag in ipairs(tags) do
+                if #tagSummary >= 150 then break end
+                if not isNoiseTag(tag) then
+                    local okG, tagged = pcall(function() return CollectionService:GetTagged(tag) end)
+                    if okG and type(tagged) == "table" and #tagged > 0 then
+                        local samples = {}
+                        for ti = 1, math.min(#tagged, 5) do
+                            local inst = tagged[ti]
+                            samples[ti] = { name = inst.Name, className = inst.ClassName, path = U.safePath(inst), pos = posOf(inst) }
+                        end
+                        tagSummary[#tagSummary + 1] = { tag = tag, count = #tagged, samples = samples }
+                    end
+                end
+            end
+            table.sort(tagSummary, function(a, b) return a.count > b.count end)
+        end
+    end
+    -- V4.2.5 Deep On-Demand Target/Stand/Zone Anchors (raised caps: up to 250 children/folder, 350 total anchors)
+    local anchorSeen = {}
+    local maxAnchors = WORLD.ANCHOR_MAX_TOTAL or 350
+    local maxChildPerNode = WORLD.ANCHOR_CHILD_CAP or 250
+    local anchorKw = { "mob", "enem", "pet", "animal", "target", "boss", "farm", "stage", "stand", "shoot", "range", "egg", "shop", "zone", "station", "pad", "npc", "ore", "tree", "crop", "drop", "portal", "gate", "shrine", "tele", "chest", "spawner", "beacon" }
+    local containerKw = { "map", "world", "island", "area", "arena", "dungeon", "raid", "lobby", "plot", "folder", "spawn", "realm", "region", "sector" }
     local function matchesAnyKw(nameLower, listKw)
         for _, kw in ipairs(listKw) do if nameLower:find(kw, 1, true) then return true end end
         return false
     end
     local anchorNodesVisited = 0
     local function walkAnchorNode(node, rootLabel, depth, parentMatched)
-        if AP.closed or #targetAnchors >= 160 or depth > 3 then return end
+        if AP.closed or #targetAnchors >= maxAnchors or depth > 3 then return end
         local okKids, kids = pcall(function() return node:GetChildren() end)
         if not okKids or type(kids) ~= "table" then return end
         for ki, item in ipairs(kids) do
-            if AP.closed or #targetAnchors >= 160 or ki > 45 then break end
+            if AP.closed or #targetAnchors >= maxAnchors or ki > maxChildPerNode then break end
             anchorNodesVisited = anchorNodesVisited + 1
-            if anchorNodesVisited % 200 == 0 then task.wait() end
+            if anchorNodesVisited % 150 == 0 then task.wait() end
             if item:IsA("Model") or item:IsA("BasePart") or item:IsA("Folder") then
                 local iln = item.Name:lower()
                 local isTarget = matchesAnyKw(iln, anchorKw)
@@ -6421,8 +6834,9 @@ function WORLD.scanNow()
             end
         end
     end
+    if not skipAnchors then
     for _, ch in ipairs(workspace:GetChildren()) do
-        if AP.closed or #targetAnchors >= 160 then break end
+        if AP.closed or #targetAnchors >= maxAnchors then break end
         if ch:IsA("Folder") or ch:IsA("Model") then
             local okP, owner = pcall(function() return ch:IsA("Model") and Players:GetPlayerFromCharacter(ch) or nil end)
             if not (okP and owner ~= nil) then
@@ -6435,19 +6849,25 @@ function WORLD.scanNow()
             end
         end
     end
-    WORLD.lastReport = {
-        schema = "RUM_AUTOPRO_WORLD_MAP_V2_4", capturedAtUtc = U.utc(),
-        fireCapabilities = {
-            fireproximityprompt = type(fireproximityprompt) == "function",
-            fireclickdetector = type(fireclickdetector) == "function",
-            firetouchinterest = type(firetouchinterest) == "function",
-        },
-        counts = { npcs = #npcs, prompts = #prompts, clickDetectors = #clicks, touchPads = #touchPads, spawns = #spawns, tags = #tagSummary, zones = #zones, targetAnchors = #targetAnchors },
+    end -- not skipAnchors
+    if not lightweight and not skipAnchors then WORLD._hasFullScan = true end
+    WORLD.mergeSnapshotIntoCache({
         workspaceTopFolders = topFolders, detectedZones = zones, collectionTags = tagSummary, targetAnchors = targetAnchors,
         npcsAndMobs = npcs, proximityPrompts = prompts, clickDetectors = clicks, touchPadsAndPortals = touchPads, spawnLocations = spawns,
-    }
-    logMsg("INFO", ("World Map: %d NPC/Mob, %d Prompt, %d Click, %d TouchPad, %d Tags, %d Zones, %d Targets."):format(#npcs, #prompts, #clicks, #touchPads, #tagSummary, #zones, #targetAnchors))
-    return WORLD.lastReport
+    }, opts.sourceTag or (lightweight and "chunk_scan" or "full_scan"))
+    local rep = WORLD.buildReportFromCache()
+    if not opts.silent then
+        local c = rep.counts or {}
+        local cs = rep.cumulativeStats or {}
+        logMsg("INFO", ("World Map (Cumulative %d snaps): %d NPC/Mob, %d Prompt, %d Click, %d TouchPad, %d Tags, %d Zones, %d Targets."):format(
+            cs.snapshots or 1, c.npcs or 0, c.prompts or 0, c.clickDetectors or 0, c.touchPads or 0, c.tags or 0, c.zones or 0, c.targetAnchors or 0))
+    end
+    return rep
+    end)
+    WORLD._scanning = false
+    if okRun then return resOrErr end
+    logMsg("WARN", "WORLD.scanNow error: " .. tostring(resOrErr))
+    return WORLD.lastReport or WORLD.buildReportFromCache()
 end
 
 -- Kich hoat thu Prompt / ClickDetector / TouchTransmitter gan nhat de noi nhan-qua sang Remote
@@ -6510,7 +6930,7 @@ end
 function WORLD.collectSweepTargets(opts)
     opts = opts or {}
     local minDist = tonumber(opts.minSpacingStuds) or 45
-    local maxPts = tonumber(opts.maxPoints) or 16
+    local maxPts = tonumber(opts.maxPoints) or 24
     local pts = {}
     local function addPt(label, x, y, z, src)
         if #pts >= maxPts then return end
@@ -6536,10 +6956,16 @@ function WORLD.collectSweepTargets(opts)
     for _, tp in ipairs(rep.touchPadsAndPortals or {}) do
         if tp.pos then addPt(tp.name, tp.pos.x, tp.pos.y, tp.pos.z, "touchpad") end
     end
+    for _, anc in ipairs(rep.targetAnchors or {}) do
+        if anc.pos then addPt(anc.name, anc.pos.x, anc.pos.y, anc.pos.z, "anchor") end
+    end
     local function walkDataPos(tbl, prefix, depth)
         if type(tbl) ~= "table" or depth > 4 or #pts >= maxPts then return end
-        if (tbl._t == "Vector3" or tbl._t == "CFrame") and tbl.x and tbl.y and tbl.z then
-            addPt(prefix, tbl.x, tbl.y, tbl.z, "data_module"); return
+        local cx = tonumber(tbl.x or tbl.X)
+        local cy = tonumber(tbl.y or tbl.Y)
+        local cz = tonumber(tbl.z or tbl.Z)
+        if cx and cy and cz and (tbl._t == "Vector3" or tbl._t == "CFrame" or (math.abs(cx) <= 50000 and math.abs(cy) <= 10000 and math.abs(cz) <= 50000 and U.count(tbl) <= 6)) then
+            addPt(prefix, cx, cy, cz, "data_module"); return
         end
         local cnt = 0
         for k, v in pairs(tbl) do
@@ -6550,6 +6976,27 @@ function WORLD.collectSweepTargets(opts)
     for _, dm in ipairs(DATA_MOD.modules or {}) do
         if #pts >= maxPts then break end
         walkDataPos(dm.data, dm.name, 1)
+    end
+    -- V4.2.6: StreamingEnabled Radial Grid Sweep fallback when distant islands haven't streamed in yet
+    if opts.enableGridFallback ~= false and #pts < 8 then
+        local ox, oy, oz = 0, 20, 0
+        if #pts > 0 then
+            ox, oy, oz = pts[1].x, pts[1].y, pts[1].z
+        else
+            pcall(function()
+                local ch = LocalPlayer and LocalPlayer.Character
+                local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+                if hrp then ox, oy, oz = hrp.Position.X, hrp.Position.Y, hrp.Position.Z end
+            end)
+        end
+        local radii = { 280, 560 }
+        for _, rad in ipairs(radii) do
+            for aIdx = 0, 5 do
+                if #pts >= maxPts then break end
+                local ang = (aIdx / 6) * math.pi * 2
+                addPt(("Grid_R%d_%d"):format(rad, aIdx + 1), ox + math.cos(ang) * rad, oy, oz + math.sin(ang) * rad, "grid_fallback")
+            end
+        end
     end
     return pts
 end
@@ -6584,12 +7031,14 @@ function WORLD.sweepMapStream(opts, progressCb)
         end
         swept = swept + 1
         task.wait(delaySec)
+        -- V4.2.5: Snapshot newly streamed chunk immediately into WORLD.cumulativeCache before Roblox unloads it!
+        pcall(WORLD.scanNow, { lightweight = true, silent = true, sourceTag = "sweep_" .. tostring(idx) })
     end
     if allowTp and origCf and hrp and hrp.Parent then
         pcall(function() hrp.CFrame = origCf end)
     end
-    AP.setTaskProgress("SWEEP", 95, "Sweep 95%: Cap nhat World Map...")
-    WORLD.scanNow()
+    AP.setTaskProgress("SWEEP", 95, "Sweep 95%: Tong hop Cumulative World Map...")
+    WORLD.scanNow({ sourceTag = "sweep_final" })
     if not FUZZ.emergencyStop then AP.setTaskProgress("SWEEP", 100, ("Sweep 100%%: Xong %d/%d khu vuc"):format(swept, #pts)) end
     AP.endTaskProgress("SWEEP")
     local rep = {
@@ -6609,8 +7058,652 @@ function WORLD.sweepMapStream(opts, progressCb)
     return rep
 end
 
-local UI_MAP = { lastReport = nil }
+
+-- =====================================================================
+-- V4.2.5: MULTI-WORLD / UNIVERSE DISCOVERY, BLUEPRINT MERGER & TELEPORT RELOAD
+-- =====================================================================
+AP.Universe = AP.Universe or {
+    placesById = {},
+    teleportEvents = {},
+    portalHints = {},
+    currentPlaceName = nil,
+    lastDiscoveredAtUtc = nil,
+}
+
+function AP.getQueueOnTeleportFn()
+    if type(queue_on_teleport) == "function" then return queue_on_teleport, "queue_on_teleport" end
+    if type(queueonteleport) == "function" then return queueonteleport, "queueonteleport" end
+    if type(syn) == "table" and type(syn.queue_on_teleport) == "function" then return syn.queue_on_teleport, "syn.queue_on_teleport" end
+    if type(fluxus) == "table" and type(fluxus.queue_on_teleport) == "function" then return fluxus.queue_on_teleport, "fluxus.queue_on_teleport" end
+    return nil, "unavailable"
+end
+
+function AP.buildTeleportReloadPayload()
+    local customCode = nil
+    pcall(function()
+        if type(getgenv) == "function" and type(getgenv().RUM_AUTOPRO_RELOAD_CODE) == "string" and #getgenv().RUM_AUTOPRO_RELOAD_CODE > 16 then
+            customCode = getgenv().RUM_AUTOPRO_RELOAD_CODE
+        end
+    end)
+    if customCode then return customCode, "getgenv_code" end
+    local settingsPath = AP.ROOT_FOLDER .. "/UI_Settings.json"
+    local guardPrefix = ([[local okCfg, cfgTxt = pcall(function() return type(readfile) == "function" and readfile(%q) or "" end); if okCfg and type(cfgTxt) == "string" and cfgTxt:find('"autoReloadOnTeleport":false', 1, true) then return end; ]]):format(settingsPath)
+    local localCandidates = { AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_6.lua", AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_5.lua" }
+    local localFile = nil
+    if type(isfile) == "function" then
+        for _, cand in ipairs(localCandidates) do
+            local okF, exF = pcall(isfile, cand)
+            if okF and exF == true then localFile = cand; break end
+        end
+    end
+    if localFile then
+        return ("task.spawn(function() %slocal ok, src = pcall(readfile, %q); if ok and type(src) == 'string' and #src > 100 then loadstring(src)() end end)"):format(guardPrefix, localFile), "local_file"
+    end
+    local url = (AP.UiSettings and type(AP.UiSettings.teleportReloadUrl) == "string" and #AP.UiSettings.teleportReloadUrl > 8) and AP.UiSettings.teleportReloadUrl or nil
+    if not url then
+        pcall(function()
+            if type(getgenv) == "function" and type(getgenv().RUM_AUTOPRO_URL) == "string" and #getgenv().RUM_AUTOPRO_URL > 8 then
+                url = getgenv().RUM_AUTOPRO_URL
+            end
+        end)
+    end
+    url = url or "https://raw.githubusercontent.com/rumscan/RUMxScanx/refs/heads/main/RUM_SCAN_new"
+    return ("task.spawn(function() %slocal ok, src = pcall(function() return game:HttpGet(%q) end); if ok and type(src) == 'string' and #src > 100 then loadstring(src)() end end)"):format(guardPrefix, url), "http_url"
+end
+
+function AP.armTeleportReload(reason)
+    if not (AP.UiSettings and AP.UiSettings.autoReloadOnTeleport == true) then return false, "disabled" end
+    local qFn, qName = AP.getQueueOnTeleportFn()
+    if not qFn then
+        logMsg("WARN", "TP RELOAD: Executor khong ho tro queue_on_teleport.")
+        return false, "unsupported"
+    end
+    local payload, srcKind = AP.buildTeleportReloadPayload()
+    local ok, err = pcall(qFn, payload)
+    if ok then
+        AP.Universe._teleportQueued = true
+        logMsg("INFO", ("TP RELOAD armed (%s | %s | %s)."):format(qName, srcKind, tostring(reason or "manual")))
+        return true, qName
+    end
+    logMsg("WARN", "TP RELOAD loi: " .. tostring(err))
+    return false, tostring(err)
+end
+
+function AP.writeTeleportHandoff(toPlaceId, spawnName)
+    if type(writefile) ~= "function" then return false end
+    local fp = FS.universePathFor("TELEPORT_HANDOFF.json")
+    local rec = {
+        schema = "RUM_TELEPORT_HANDOFF_V1",
+        universeId = AP.UNIVERSE_ID,
+        fromPlaceId = AP.PLACE_ID,
+        toPlaceId = tonumber(toPlaceId) or 0,
+        spawnName = tostring(spawnName or ""),
+        autoStartRec = (REC and REC.active == true),
+        queuedAtEpoch = os.time(),
+        queuedAtUtc = U.utc(),
+    }
+    local txt = U.jenc(rec)
+    if type(txt) == "string" then
+        pcall(writefile, fp, txt)
+        return true
+    end
+    return false
+end
+
+function AP.consumeTeleportHandoff()
+    if type(readfile) ~= "function" or type(isfile) ~= "function" then return nil end
+    local fp = FS.universePathFor("TELEPORT_HANDOFF.json")
+    local okEx, exists = pcall(isfile, fp)
+    if not (okEx and exists) then return nil end
+    local okR, raw = pcall(readfile, fp)
+    if type(delfile) == "function" then pcall(delfile, fp) end
+    if not (okR and type(raw) == "string") then return nil end
+    local doc = U.jdec(raw)
+    if type(doc) ~= "table" then return nil end
+    local age = math.abs(os.time() - (tonumber(doc.queuedAtEpoch) or 0))
+    if age > 120 then return nil end
+    if tonumber(doc.universeId) == tonumber(AP.UNIVERSE_ID) then
+        AP.Universe.teleportEvents[#AP.Universe.teleportEvents + 1] = {
+            t = U.utc(), state = "Arrived", fromPlaceId = doc.fromPlaceId, toPlaceId = AP.PLACE_ID, spawnName = doc.spawnName,
+        }
+        return doc
+    end
+    return nil
+end
+
+function AP.registerUniversePlace(pid, info)
+    pid = tonumber(pid)
+    if not pid or pid < 100000 or pid > 999999999999999 or math.floor(pid) ~= pid then return nil end
+    local key = tostring(pid)
+    local cur = AP.Universe.placesById[key]
+    info = type(info) == "table" and info or {}
+    if not cur then
+        cur = {
+            placeId = pid,
+            name = tostring(info.name or ("Place_" .. key)),
+            sources = {},
+            visited = (info.visited == true),
+            placeVersion = tonumber(info.placeVersion) or nil,
+            callSites = {},
+        }
+        AP.Universe.placesById[key] = cur
+    else
+        if info.name and info.name ~= "" and (cur.name == ("Place_" .. key) or info.preferName) then
+            cur.name = tostring(info.name)
+        end
+        if info.visited == true then cur.visited = true end
+        if tonumber(info.placeVersion) and tonumber(info.placeVersion) > 0 then cur.placeVersion = tonumber(info.placeVersion) end
+    end
+    if info.source then
+        local found = false
+        for _, s in ipairs(cur.sources) do if s == info.source then found = true; break end end
+        if not found and #cur.sources < 8 then cur.sources[#cur.sources + 1] = info.source end
+    end
+    if info.callSite and #cur.callSites < 4 then
+        cur.callSites[#cur.callSites + 1] = info.callSite
+    end
+    return cur
+end
+
+function AP.discoverUniversePlaces(opts)
+    opts = opts or {}
+    -- 1. Current place
+    if not AP.Universe.currentPlaceName then
+        local okMp, info = pcall(function()
+            return game:GetService("MarketplaceService"):GetProductInfo(AP.PLACE_ID)
+        end)
+        if okMp and type(info) == "table" and type(info.Name) == "string" and #info.Name > 0 then
+            AP.Universe.currentPlaceName = info.Name
+        else
+            AP.Universe.currentPlaceName = "Place_" .. tostring(AP.PLACE_ID)
+        end
+    end
+    AP.registerUniversePlace(AP.PLACE_ID, {
+        name = AP.Universe.currentPlaceName,
+        placeVersion = AP.PLACE_VERSION,
+        source = "current_place",
+        visited = true,
+        preferName = true,
+    })
+
+    -- 2. AssetService:GetGamePlacesAsync() (if game allows)
+    if not opts.skipAssetService then
+        pcall(function()
+            local assetSvc = game:GetService("AssetService")
+            if assetSvc and assetSvc.GetGamePlacesAsync then
+                local pages = assetSvc:GetGamePlacesAsync()
+                local pageNo, totalAdded = 0, 0
+                while pages and pageNo < 10 and totalAdded < 100 do
+                    pageNo = pageNo + 1
+                    local okCur, list = pcall(function() return pages:GetCurrentPage() end)
+                    if okCur and type(list) == "table" then
+                        for _, pl in ipairs(list) do
+                            if type(pl) == "table" and tonumber(pl.PlaceId) then
+                                AP.registerUniversePlace(pl.PlaceId, {
+                                    name = pl.Name,
+                                    source = "AssetService:GetGamePlacesAsync",
+                                    preferName = true,
+                                })
+                                totalAdded = totalAdded + 1
+                            end
+                        end
+                    end
+                    if pages.IsFinished then break end
+                    local okNext = pcall(function() pages:AdvanceToNextPageAsync() end)
+                    if not okNext then break end
+                end
+            end
+        end)
+    end
+
+    -- 3. Scan Data Modules for PlaceId / WorldId / DungeonId fields
+    local placeKeyHints = { "placeid", "place_id", "worldplace", "dungeonplace", "lobbyplace", "teleportid", "targetplace", "destplace", "mapplace" }
+    local function isPlaceKey(k)
+        local kl = tostring(k or ""):lower()
+        for _, h in ipairs(placeKeyHints) do if kl:find(h, 1, true) then return true end end
+        return false
+    end
+    local function walkModForPlaces(tbl, modName, parentKey, depth)
+        if type(tbl) ~= "table" or depth > 5 then return end
+        local n = 0
+        for k, v in pairs(tbl) do
+            n = n + 1; if n > 120 then break end
+            if type(v) == "number" and isPlaceKey(k) then
+                AP.registerUniversePlace(v, {
+                    name = tostring(parentKey or k),
+                    source = "data_module:" .. tostring(modName),
+                })
+            elseif type(v) == "table" then
+                walkModForPlaces(v, modName, (type(k) == "string" and k or parentKey), depth + 1)
+            end
+        end
+    end
+    local modsSrc = opts.mockDataModules or (DATA_MOD and DATA_MOD.modules) or {}
+    for _, dm in ipairs(modsSrc) do
+        if type(dm) == "table" and type(dm.data) == "table" then
+            walkModForPlaces(dm.data, dm.name or "module", dm.name, 1)
+        end
+    end
+
+    -- 4. Scan Source Code for TeleportService calls & PlaceId literals
+    local codeSrc = opts.mockCodeMap or (SRC and SRC.codeMap) or {}
+    local seenHash = {}
+    for _, sc in pairs(codeSrc) do
+        if type(sc) == "table" and type(sc.text) == "string" and #sc.text > 0 then
+            local sh = sc.hash or sc.path or ""
+            if not seenHash[sh] then
+                seenHash[sh] = true
+                if sc.text:find("Teleport", 1, true) or sc.text:find("PlaceId", 1, true) then
+                    for lnTxt in (sc.text .. "\n"):gmatch("(.-)\n") do
+                        if lnTxt:find("Teleport", 1, true) or lnTxt:find("PlaceId", 1, true) then
+                            local cleanLn = lnTxt:gsub("rbxassetid://%d+", ""):gsub([[http[s]?://[^%s"']+]], "")
+                            for digits in cleanLn:gmatch("(%d%d%d%d%d%d+)") do
+                                local pid = tonumber(digits)
+                                if pid and pid >= 100000 and pid <= 999999999999999 then
+                                    AP.registerUniversePlace(pid, {
+                                        source = "source_code:" .. tostring(sc.path or "?"),
+                                        callSite = { script = sc.path, line = lnTxt:gsub("^%s+", ""):sub(1, 140) },
+                                    })
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- 5. Extract Portal hints from WORLD.lastReport
+    local portals, seenP = {}, {}
+    local portalKw = { "portal", "teleport", "world", "sea", "dungeon", "lobby", "gate", "realm", "dimension", "raid" }
+    local function isPortalText(s)
+        local l = tostring(s or ""):lower()
+        for _, kw in ipairs(portalKw) do if l:find(kw, 1, true) then return true end end
+        return false
+    end
+    local wr = WORLD and WORLD.lastReport
+    if type(wr) == "table" then
+        for _, tp in ipairs(wr.touchPadsAndPortals or {}) do
+            if type(tp) == "table" and tp.path and not seenP[tp.path] and isPortalText((tp.name or "") .. " " .. tp.path) then
+                seenP[tp.path] = true
+                portals[#portals + 1] = { kind = "TouchPad", name = tp.name, path = tp.path, pos = tp.pos, placeId = AP.PLACE_ID }
+                if #portals >= 40 then break end
+            end
+        end
+        for _, pr in ipairs(wr.proximityPrompts or {}) do
+            if type(pr) == "table" and pr.path and not seenP[pr.path] and isPortalText((pr.objectText or "") .. " " .. (pr.actionText or "") .. " " .. pr.path) then
+                seenP[pr.path] = true
+                portals[#portals + 1] = { kind = "ProximityPrompt", name = pr.objectText ~= "" and pr.objectText or pr.actionText, path = pr.path, pos = pr.pos, placeId = AP.PLACE_ID }
+                if #portals >= 60 then break end
+            end
+        end
+    end
+    AP.Universe.portalHints = portals
+    AP.Universe.lastDiscoveredAtUtc = U.utc()
+
+    local placesList = {}
+    for _, pl in pairs(AP.Universe.placesById) do placesList[#placesList + 1] = pl end
+    table.sort(placesList, function(a, b)
+        if a.visited ~= b.visited then return a.visited == true end
+        return (a.placeId or 0) < (b.placeId or 0)
+    end)
+    return {
+        universeId = AP.UNIVERSE_ID,
+        currentPlaceId = AP.PLACE_ID,
+        currentPlaceName = AP.Universe.currentPlaceName,
+        discoveredCount = #placesList,
+        places = placesList,
+        portalHints = portals,
+        teleportEvents = AP.Universe.teleportEvents,
+    }
+end
+
+function AP.mergeUniverseBlueprint(studioBlueprint, opts)
+    opts = opts or {}
+    if type(studioBlueprint) ~= "table" then return nil end
+    local uPath = opts.fullPath or FS.universePathFor("UNIVERSE_BLUEPRINT.json")
+    local existing = opts.existingDoc
+    if not existing and not opts.backend and type(readfile) == "function" and type(isfile) == "function" then
+        local okEx, has = pcall(isfile, uPath)
+        if okEx and has then
+            local okR, txt = pcall(readfile, uPath)
+            if okR and type(txt) == "string" and #txt > 2 then
+                existing = U.jdec(txt)
+            end
+        end
+    end
+    local doc = (type(existing) == "table" and existing.schema == "RUM_UNIVERSE_BLUEPRINT_V1" and tonumber(existing.universeId) == tonumber(studioBlueprint.universeId))
+        and existing
+        or {
+            schema = "RUM_UNIVERSE_BLUEPRINT_V1",
+            scannerVersion = AP.VERSION,
+            universeId = studioBlueprint.universeId or AP.UNIVERSE_ID,
+            placesVisited = {},
+            universePlaces = { places = {}, portalHints = {}, teleportEvents = {} },
+            liveRemotes = {},
+            catalogRemotes = {},
+            staticSubCommands = {},
+            worldInteractables = {
+                byPlace = {},
+                groupedPrompts = {},
+                npcsAndMobs = {},
+                zones = {},
+                gameplayTags = {},
+            },
+            uiRemoteHints = {},
+        }
+
+    doc.scannerVersion = AP.VERSION
+    doc.updatedAtUtc = U.utc()
+    local curPid = tonumber(studioBlueprint.placeId) or AP.PLACE_ID
+    local curPidKey = tostring(curPid)
+
+    local function addPlaceIdTag(arr, pid)
+        arr = type(arr) == "table" and arr or {}
+        for _, v in ipairs(arr) do if tonumber(v) == tonumber(pid) then return arr end end
+        arr[#arr + 1] = pid
+        return arr
+    end
+
+    -- 1. Record visited place summary & prune stale entries if placeVersion increased
+    doc.placesVisited = type(doc.placesVisited) == "table" and doc.placesVisited or {}
+    local curPlaceVer = tonumber(studioBlueprint.placeVersion) or tonumber(AP.PLACE_VERSION) or 0
+    local prevVisit = doc.placesVisited[curPidKey]
+    local prevPlaceVer = (type(prevVisit) == "table" and tonumber(prevVisit.placeVersion)) or 0
+    local prunedStaleInfo = nil
+    if prevPlaceVer > 0 and curPlaceVer > prevPlaceVer then
+        local function pruneListByPlaceId(list)
+            local kept = {}
+            for _, item in ipairs(list or {}) do
+                if type(item) == "table" then
+                    if type(item.placeIds) == "table" then
+                        local newPids = {}
+                        for _, pid in ipairs(item.placeIds) do
+                            if tonumber(pid) ~= curPid then newPids[#newPids + 1] = pid end
+                        end
+                        if #newPids > 0 then
+                            item.placeIds = newPids
+                            kept[#kept + 1] = item
+                        end
+                    elseif tonumber(item.placeId) ~= curPid then
+                        kept[#kept + 1] = item
+                    end
+                end
+            end
+            return kept
+        end
+        doc.liveRemotes = pruneListByPlaceId(doc.liveRemotes)
+        doc.catalogRemotes = pruneListByPlaceId(doc.catalogRemotes)
+        doc.staticSubCommands = pruneListByPlaceId(doc.staticSubCommands)
+        doc.uiRemoteHints = pruneListByPlaceId(doc.uiRemoteHints)
+        if type(doc.universePlaces) == "table" then
+            doc.universePlaces.portalHints = pruneListByPlaceId(doc.universePlaces.portalHints)
+        end
+        prunedStaleInfo = { placeId = curPid, fromVersion = prevPlaceVer, toVersion = curPlaceVer, prunedAtUtc = U.utc() }
+    end
+    doc.placesVisited[curPidKey] = {
+        placeId = curPid,
+        placeName = (studioBlueprint.universePlaces and studioBlueprint.universePlaces.currentPlaceName) or AP.Universe.currentPlaceName or ("Place_" .. curPidKey),
+        placeVersion = curPlaceVer,
+        sessionId = studioBlueprint.sessionId or AP.SESSION_ID,
+        exportedAtUtc = studioBlueprint.exportedAtUtc or U.utc(),
+        gameProfile = studioBlueprint.gameProfile,
+    }
+
+    -- 2. Merge universePlaces
+    local upMap = {}
+    for _, pl in ipairs((doc.universePlaces and doc.universePlaces.places) or {}) do
+        if type(pl) == "table" and pl.placeId then upMap[tostring(pl.placeId)] = pl end
+    end
+    for _, pl in ipairs((studioBlueprint.universePlaces and studioBlueprint.universePlaces.places) or {}) do
+        if type(pl) == "table" and pl.placeId then
+            local k = tostring(pl.placeId)
+            local ex = upMap[k]
+            if not ex then
+                upMap[k] = pl
+            else
+                if pl.visited then ex.visited = true end
+                if pl.name and pl.name ~= ("Place_" .. k) then ex.name = pl.name end
+                if pl.placeVersion then ex.placeVersion = pl.placeVersion end
+            end
+        end
+    end
+    local mergedPlaces = {}
+    for _, pl in pairs(upMap) do mergedPlaces[#mergedPlaces + 1] = pl end
+    table.sort(mergedPlaces, function(a, b) return (a.placeId or 0) < (b.placeId or 0) end)
+
+    local portalMap, mergedPortals = {}, {}
+    for _, pt in ipairs((doc.universePlaces and doc.universePlaces.portalHints) or {}) do
+        if type(pt) == "table" and pt.path then portalMap[tostring(pt.placeId or 0) .. "|" .. pt.path] = pt end
+    end
+    for _, pt in ipairs((studioBlueprint.universePlaces and studioBlueprint.universePlaces.portalHints) or {}) do
+        if type(pt) == "table" and pt.path then
+            pt.placeId = pt.placeId or curPid
+            portalMap[tostring(pt.placeId) .. "|" .. pt.path] = pt
+        end
+    end
+    for _, pt in pairs(portalMap) do if #mergedPortals < 100 then mergedPortals[#mergedPortals + 1] = pt end end
+
+    local tpEvents, tpSeen = {}, {}
+    local function pushTpEv(ev)
+        if type(ev) ~= "table" or #tpEvents >= 60 then return end
+        local k = tostring(ev.t or "") .. "|" .. tostring(ev.state or "") .. "|" .. tostring(ev.fromPlaceId or 0) .. "|" .. tostring(ev.toPlaceId or 0)
+        if not tpSeen[k] then tpSeen[k] = true; tpEvents[#tpEvents + 1] = ev end
+    end
+    for _, ev in ipairs((doc.universePlaces and doc.universePlaces.teleportEvents) or {}) do pushTpEv(ev) end
+    for _, ev in ipairs((studioBlueprint.universePlaces and studioBlueprint.universePlaces.teleportEvents) or {}) do pushTpEv(ev) end
+    doc.universePlaces = {
+        universeId = doc.universeId,
+        discoveredCount = #mergedPlaces,
+        places = mergedPlaces,
+        portalHints = mergedPortals,
+        teleportEvents = tpEvents,
+    }
+
+    -- 3. Merge liveRemotes by path (tagging placeIds)
+    local liveByPath = {}
+    for _, r in ipairs(doc.liveRemotes or {}) do
+        if type(r) == "table" and r.path then liveByPath[r.path] = r end
+    end
+    for _, r in ipairs(studioBlueprint.liveRemotes or {}) do
+        if type(r) == "table" and r.path then
+            local ex = liveByPath[r.path]
+            if not ex then
+                local copyR = U.sanitizeForJson(r)
+                copyR.placeIds = addPlaceIdTag(copyR.placeIds, curPid)
+                liveByPath[r.path] = copyR
+            else
+                ex.placeIds = addPlaceIdTag(ex.placeIds, curPid)
+                if (tonumber(r.callsOut) or 0) > (tonumber(ex.callsOut) or 0) then ex.callsOut = r.callsOut end
+                if (tonumber(r.callsIn) or 0) > (tonumber(ex.callsIn) or 0) then ex.callsIn = r.callsIn end
+                if r.sampleArgs and not ex.sampleArgs then ex.sampleArgs = r.sampleArgs end
+            end
+        end
+    end
+    local mergedLive = {}
+    for _, r in pairs(liveByPath) do mergedLive[#mergedLive + 1] = r end
+    table.sort(mergedLive, function(a, b) return (tonumber(a.callsOut) or 0) > (tonumber(b.callsOut) or 0) end)
+    doc.liveRemotes = mergedLive
+
+    -- 4. Merge catalogRemotes by path (tagging placeIds)
+    local catByPath = {}
+    for _, r in ipairs(doc.catalogRemotes or {}) do
+        if type(r) == "table" and r.path then catByPath[r.path] = r end
+    end
+    for _, r in ipairs(studioBlueprint.catalogRemotes or {}) do
+        if type(r) == "table" and r.path then
+            local ex = catByPath[r.path]
+            if not ex then
+                local copyC = U.sanitizeForJson(r)
+                copyC.placeIds = addPlaceIdTag(copyC.placeIds, curPid)
+                catByPath[r.path] = copyC
+            else
+                ex.placeIds = addPlaceIdTag(ex.placeIds, curPid)
+                if r.callSite and not ex.callSite then ex.callSite = r.callSite end
+            end
+        end
+    end
+    local mergedCat = {}
+    for _, r in pairs(catByPath) do if #mergedCat < 400 then mergedCat[#mergedCat + 1] = r end end
+    doc.catalogRemotes = mergedCat
+
+    -- 5. Merge staticSubCommands
+    local scMap = {}
+    for _, sc in ipairs(doc.staticSubCommands or {}) do
+        if type(sc) == "table" then
+            local k = tostring(sc.remote or sc.remoteName or "") .. "|" .. tostring(sc.subCommand or sc.cmd or "")
+            scMap[k] = sc
+        end
+    end
+    for _, sc in ipairs(studioBlueprint.staticSubCommands or {}) do
+        if type(sc) == "table" then
+            local k = tostring(sc.remote or sc.remoteName or "") .. "|" .. tostring(sc.subCommand or sc.cmd or "")
+            local ex = scMap[k]
+            if not ex then
+                local copyS = U.sanitizeForJson(sc)
+                copyS.placeIds = addPlaceIdTag(copyS.placeIds, curPid)
+                scMap[k] = copyS
+            else
+                ex.placeIds = addPlaceIdTag(ex.placeIds, curPid)
+            end
+        end
+    end
+    local mergedSc = {}
+    for _, sc in pairs(scMap) do if #mergedSc < 250 then mergedSc[#mergedSc + 1] = sc end end
+    doc.staticSubCommands = mergedSc
+
+    -- 6. Merge worldInteractables per-place + flattened multi-place arrays
+    doc.worldInteractables = type(doc.worldInteractables) == "table" and doc.worldInteractables or {}
+    doc.worldInteractables.byPlace = type(doc.worldInteractables.byPlace) == "table" and doc.worldInteractables.byPlace or {}
+    doc.worldInteractables.byPlace[curPidKey] = studioBlueprint.worldInteractables or {}
+
+    local flatPrompts, flatNpcs, flatZones, flatTags, flatTouch = {}, {}, {}, {}, {}
+    for pidStr, wi in pairs(doc.worldInteractables.byPlace) do
+        local pidNum = tonumber(pidStr) or 0
+        if type(wi) == "table" then
+            for _, gp in ipairs(wi.groupedPrompts or {}) do
+                if #flatPrompts < 300 and type(gp) == "table" then
+                    local c = U.sanitizeForJson(gp); c.placeId = pidNum; flatPrompts[#flatPrompts + 1] = c
+                end
+            end
+            for _, np in ipairs(wi.npcsAndMobs or {}) do
+                if #flatNpcs < 400 and type(np) == "table" then
+                    local c = U.sanitizeForJson(np); c.placeId = pidNum; flatNpcs[#flatNpcs + 1] = c
+                end
+            end
+            for _, zn in ipairs(wi.zones or {}) do
+                if #flatZones < 200 and type(zn) == "table" then
+                    local c = U.sanitizeForJson(zn); c.placeId = pidNum; flatZones[#flatZones + 1] = c
+                end
+            end
+            for _, tg in ipairs(wi.gameplayTags or {}) do
+                if #flatTags < 200 and type(tg) == "table" then
+                    local c = U.sanitizeForJson(tg); c.placeId = pidNum; flatTags[#flatTags + 1] = c
+                end
+            end
+            for _, tp in ipairs(wi.touchPadsAndPortals or {}) do
+                if #flatTouch < 300 and type(tp) == "table" then
+                    local c = U.sanitizeForJson(tp); c.placeId = pidNum; flatTouch[#flatTouch + 1] = c
+                end
+            end
+        end
+    end
+    doc.worldInteractables.groupedPrompts = flatPrompts
+    doc.worldInteractables.npcsAndMobs = flatNpcs
+    doc.worldInteractables.zones = flatZones
+    doc.worldInteractables.gameplayTags = flatTags
+    doc.worldInteractables.touchPadsAndPortals = flatTouch
+
+    -- 7. Merge uiRemoteHints
+    local uiMap = {}
+    for _, h in ipairs(doc.uiRemoteHints or {}) do
+        if type(h) == "table" and h.path then uiMap[tostring(h.placeId or 0) .. "|" .. h.path] = h end
+    end
+    for _, h in ipairs(studioBlueprint.uiRemoteHints or {}) do
+        if type(h) == "table" and h.path then
+            local c = U.sanitizeForJson(h); c.placeId = curPid
+            uiMap[curPidKey .. "|" .. h.path] = c
+        end
+    end
+    local mergedUi = {}
+    for _, h in pairs(uiMap) do if #mergedUi < 150 then mergedUi[#mergedUi + 1] = h end end
+    doc.uiRemoteHints = mergedUi
+
+    -- 8. Merge dynamicPopupButtons
+    local popMap = {}
+    for _, pb in ipairs(doc.dynamicPopupButtons or {}) do
+        if type(pb) == "table" and pb.path then popMap[tostring(pb.placeId or 0) .. "|" .. pb.path] = pb end
+    end
+    for _, pb in ipairs(studioBlueprint.dynamicPopupButtons or {}) do
+        if type(pb) == "table" and pb.path then
+            local c = U.sanitizeForJson(pb); c.placeId = curPid
+            popMap[curPidKey .. "|" .. pb.path] = c
+        end
+    end
+    local mergedPops = {}
+    for _, pb in pairs(popMap) do if #mergedPops < 150 then mergedPops[#mergedPops + 1] = pb end end
+    doc.dynamicPopupButtons = mergedPops
+
+    doc.summary = {
+        placesVisitedCount = U.count(doc.placesVisited),
+        discoveredPlacesCount = #mergedPlaces,
+        liveRemotesCount = #mergedLive,
+        catalogRemotesCount = #mergedCat,
+        groupedPromptsCount = #flatPrompts,
+        npcsCount = #flatNpcs,
+        dynamicPopupsCount = #mergedPops,
+        lastPrunedPlaceVersion = prunedStaleInfo or (doc.summary and doc.summary.lastPrunedPlaceVersion) or nil,
+    }
+
+    if not opts.dryRun then
+        FS.writeJson("UNIVERSE_BLUEPRINT.json", doc, { fullPath = uPath, role = "universe_blueprint", noTrack = true, keepForZip = false, backend = opts.backend })
+    end
+    return doc
+end
+
+local UI_MAP = { lastReport = nil, dynamicPopupButtons = {}, _popupByPath = {}, _popupLastAt = {} }
 AP.UiMap = UI_MAP
+
+-- V4.2.6: Debounced, mobile-safe dynamic popup button capture when a ScreenGui opens during REC
+function UI_MAP.capturePopupButtons(screenGui)
+    if typeof(screenGui) ~= "Instance" or AP.closed then return 0 end
+    if #UI_MAP.dynamicPopupButtons >= 120 then return 0 end
+    local sgPath = U.safePath(screenGui)
+    if sgPath:find("RUM_AutoPro", 1, true) or sgPath:find("TouchGui", 1, true) then return 0 end
+    local now = os.clock()
+    if (now - (UI_MAP._popupLastAt[sgPath] or 0)) < 0.5 then return 0 end
+    UI_MAP._popupLastAt[sgPath] = now
+    local okD, desc = pcall(function() return screenGui:GetDescendants() end)
+    if not okD or type(desc) ~= "table" then return 0 end
+    local added = 0
+    for _, d in ipairs(desc) do
+        if added >= 30 or #UI_MAP.dynamicPopupButtons >= 120 then break end
+        if d:IsA("GuiButton") and d.Visible then
+            local bp = U.safePath(d)
+            if not UI_MAP._popupByPath[bp] then
+                local lbl = ""
+                if d:IsA("TextButton") then pcall(function() lbl = d.Text:sub(1, 48) end) end
+                if lbl == "" then
+                    local tl = d:FindFirstChildOfClass("TextLabel")
+                    if tl then pcall(function() lbl = tl.Text:sub(1, 48) end) end
+                end
+                lbl = (lbl ~= "" and lbl) or d.Name
+                local rec = {
+                    screen = screenGui.Name,
+                    label = lbl,
+                    name = d.Name,
+                    path = bp,
+                    capturedAtUtc = U.utc(),
+                    dynamicPopup = true,
+                }
+                UI_MAP._popupByPath[bp] = rec
+                UI_MAP.dynamicPopupButtons[#UI_MAP.dynamicPopupButtons + 1] = rec
+                added = added + 1
+            end
+        end
+    end
+    return added
+end
 function UI_MAP.scanNow()
     local screens, buttons = {}, {}
     local ownUi = AP.uiRoot or playerGui:FindFirstChild("RUM_AutoPro_V3_UI") or playerGui:FindFirstChild("RUM_AutoPro_V2_5_M_UI") or playerGui:FindFirstChild("RUM_AutoPro_V2_5_UI")
@@ -10137,7 +11230,7 @@ function AP.exportAll(opts)
         -- 1. Run missing scans BEFORE freezing snapshot so new remotes fired during scan never desync counts
         if not opts.skipRefresh then
             if not GC_SCAN.lastReport then GC_SCAN.scanNow() end
-            if not WORLD.lastReport then WORLD.scanNow() end
+            if not WORLD.lastReport or not WORLD._hasFullScan then WORLD.scanNow({ sourceTag = "export_full_sync" }) elseif WORLD.cumulativeCache then WORLD.buildReportFromCache() end
             if not UI_MAP.lastReport then UI_MAP.scanNow() end
             if AP.KaitunIntel and not AP.KaitunIntel.lastReport then pcall(AP.KaitunIntel.scanNow) end
         end
@@ -10303,7 +11396,12 @@ function AP.exportAll(opts)
         pushFile(FS.writeJson("03_GAME_DATA_MODULES.json", { schema = "RUM_AUTOPRO_DATA_MODULES_V2_3", universeId = AP.UNIVERSE_ID, placeId = AP.PLACE_ID, stats = DATA_MOD.stats, modules = DATA_MOD.modules }, { role = "static_game_data_modules", backend = opts.backend }))
         pushFile(FS.writeJson("04_LIVE_STATE_AND_GC.json", GC_SCAN.lastReport or { status = "not_scanned" }, { role = "live_state_gc", backend = opts.backend }))
         pushFile(FS.writeJson("05_WORLD_AUTO_MAP.json", WORLD.lastReport or { status = "not_scanned" }, { role = "world_auto_map", backend = opts.backend }))
-        pushFile(FS.writeJson("06_UI_AND_CALLBACKS.json", UI_MAP.lastReport or { status = "not_scanned" }, { role = "ui_callbacks", backend = opts.backend }))
+        local uiExportDoc = UI_MAP.lastReport or { status = "not_scanned" }
+        if type(uiExportDoc) == "table" and type(UI_MAP.dynamicPopupButtons) == "table" then
+            uiExportDoc.dynamicPopupButtonsCount = #UI_MAP.dynamicPopupButtons
+            uiExportDoc.dynamicPopupButtons = UI_MAP.dynamicPopupButtons
+        end
+        pushFile(FS.writeJson("06_UI_AND_CALLBACKS.json", uiExportDoc, { role = "ui_callbacks", backend = opts.backend }))
         pushFile(FS.writeJson("07_PLAYTEST_TIMELINE.json", {
             schema = "RUM_AUTOPRO_PLAYTEST_V2_4", eventsCount = #REC.events, caughtIncreasesCount = #(REC.caughtEvents or {}),
             noticesCount = #STATE.notices, consoleLogsCount = #STATE.consoleLogs, consoleStats = STATE.consoleStats,
@@ -11328,7 +12426,8 @@ function AP.exportAll(opts)
             masterBrief.uncalledRemotesCatalog = (#uncalledCatalog > 0) and uncalledCatalog or nil
             writeAiJson("00_AI_MASTER_BRIEF.json", masterBrief, "ai_master_brief")
 
-            -- V4.2.4: Unified RUM Studio Blueprint (AI/00_STUDIO_BLUEPRINT.json — complete 1-file contract for RUM Studio Lua!)
+            -- V4.2.5: Discover Universe Places + Unified RUM Studio Blueprint + Cross-Place Universe Blueprint
+            local universePlacesInfo = AP.discoverUniversePlaces({ skipAssetService = (opts.backend ~= nil) })
             local groupedPromptsList = {}
             for _, g in pairs(WORLD._promptGroups or {}) do groupedPromptsList[#groupedPromptsList + 1] = g end
             table.sort(groupedPromptsList, function(a, b) return (a.count or 0) > (b.count or 0) end)
@@ -11336,10 +12435,13 @@ function AP.exportAll(opts)
                 schema = "RUM_STUDIO_BLUEPRINT_V1",
                 scannerVersion = AP.VERSION,
                 placeId = AP.PLACE_ID,
+                placeVersion = AP.PLACE_VERSION,
                 universeId = AP.UNIVERSE_ID,
                 sessionId = AP.SESSION_ID,
                 exportedAtUtc = U.utc(),
                 gameProfile = masterBrief.gameProfile,
+                streamingCacheStats = (wr and wr.cumulativeStats) or nil,
+                universePlaces = universePlacesInfo,
                 liveRemotes = briefRemotes,
                 catalogRemotes = uncalledCatalog,
                 staticSubCommands = (autoIntelPack and autoIntelPack.staticSubCommands and autoIntelPack.staticSubCommands.subCommands) or {},
@@ -11349,10 +12451,20 @@ function AP.exportAll(opts)
                     groupedPrompts = groupedPromptsList,
                     npcsAndMobs = (wr and wr.npcsAndMobs) or {},
                     zones = worldCompact.zones,
+                    touchPadsAndPortals = (wr and wr.touchPadsAndPortals) or {},
                 },
                 uiRemoteHints = masterBrief.uiRemoteHints,
+                dynamicPopupButtons = (UI_MAP and UI_MAP.dynamicPopupButtons and #UI_MAP.dynamicPopupButtons > 0) and UI_MAP.dynamicPopupButtons or nil,
             }
             writeAiJson("00_STUDIO_BLUEPRINT.json", studioBlueprint, "ai_studio_blueprint")
+            local okUni, uniDoc = pcall(AP.mergeUniverseBlueprint, studioBlueprint, { backend = opts.backend })
+            if okUni and type(uniDoc) == "table" then
+                writeAiJson("00_UNIVERSE_BLUEPRINT.json", uniDoc, "ai_universe_blueprint")
+                logMsg("INFO", ("Universe Blueprint merged (%d visited / %d discovered places -> %s)"):format(
+                    (uniDoc.summary and uniDoc.summary.placesVisitedCount) or 1,
+                    (uniDoc.summary and uniDoc.summary.discoveredPlacesCount) or 1,
+                    tostring(FS.universePathFor("UNIVERSE_BLUEPRINT.json"))))
+            end
             -- P0-13: Sync AI/* written files into 10_BUNDLE_MANIFEST.json and 21_EXPORT_VALIDATION.json
             if #aiManifestResults > 0 then
                 local seenMan = {}
@@ -11408,7 +12520,7 @@ function AP.exportAll(opts)
                 end
             end
             if not opts.backend then AP.setExportProgress(100, "Export 100%: Hoan tat!") end
-            logMsg("INFO", ("Exported AI/ V4.2.3 pack [%s | %d files]: %s"):format(
+            logMsg("INFO", ("Exported AI/ V4.2.6 pack [%s | %d files]: %s"):format(
                 archetype, #packFilesOrdered, table.concat(exportedSizes, ", ")))
         end)
         if not okAiExp then
@@ -12487,8 +13599,114 @@ function AP.runSelfTests()
         local okGuard = (FUZZ.isSkippedBySafety("RS.SellItem") == true and FUZZ.isSkippedBySafety("RS.Rebirth") == true)
         return (okCfg and okGuard and #tests >= 100), tostring(okCfg) .. "|" .. tostring(okGuard)
     end }
-    tests[#tests + 1] = { "P2-06. Version strings & SELF_TEST_TOTAL consistent with V4.2.3", function()
-        return (AP.SELF_TEST_TOTAL == 114), "total=" .. tostring(AP.SELF_TEST_TOTAL)
+    tests[#tests + 1] = { "P2-06. Version strings & SELF_TEST_TOTAL consistent with V4.2.6", function()
+        return (AP.SELF_TEST_TOTAL == 124 and tostring(AP.VERSION):find("4.2.6", 1, true) ~= nil), "total=" .. tostring(AP.SELF_TEST_TOTAL) .. "|ver=" .. tostring(AP.VERSION)
+    end }
+    tests[#tests + 1] = { "V425-01. WORLD.cumulativeCache preserves unloaded StreamingEnabled chunks across snapshots", function()
+        local savedCache, savedReport, savedGroups = WORLD.cumulativeCache, WORLD.lastReport, WORLD._promptGroups
+        WORLD.resetCumulativeCache()
+        WORLD.mergeSnapshotIntoCache({
+            npcsAndMobs = { { name = "Chunk1Boss", path = "workspace.Chunk1.Boss", pos = { x = 10, y = 5, z = 10 }, isBoss = true } },
+            proximityPrompts = { { name = "ShrinePrompt", path = "workspace.Chunk1.Shrine.Prompt", pos = { x = 12, y = 5, z = 10 }, actionText = "Pray", objectText = "Shrine" } },
+        }, "sweep_1")
+        WORLD.mergeSnapshotIntoCache({
+            npcsAndMobs = { { name = "Chunk16Mob", path = "workspace.Chunk16.Mob", pos = { x = 900, y = 5, z = 900 }, isBoss = false } },
+            proximityPrompts = {},
+        }, "sweep_16")
+        local rep = WORLD.buildReportFromCache()
+        local okC = (rep.counts.npcs == 2 and rep.counts.prompts == 1 and rep.cumulativeStats.snapshots == 2)
+        WORLD.cumulativeCache, WORLD.lastReport, WORLD._promptGroups = savedCache, savedReport, savedGroups
+        return okC, ("npcs=%d|prompts=%d|snaps=%d"):format(rep.counts.npcs, rep.counts.prompts, rep.cumulativeStats.snapshots)
+    end }
+    tests[#tests + 1] = { "V425-02. AP.mergeUniverseBlueprint merges 2 distinct PlaceIds into 1 RUM_UNIVERSE_BLUEPRINT_V1", function()
+        local bp1 = {
+            placeId = 100001, universeId = 999001, sessionId = "S1",
+            liveRemotes = { { name = "Attack", path = "RS.Attack", callsOut = 5 } },
+            catalogRemotes = { { name = "ShopBuy", path = "RS.ShopBuy" } },
+            worldInteractables = { groupedPrompts = { { label = "LobbyNPC", count = 1 } }, npcsAndMobs = {}, zones = {}, gameplayTags = {} },
+            universePlaces = { currentPlaceName = "Lobby", places = { { placeId = 100001, name = "Lobby", visited = true } }, portalHints = {}, teleportEvents = {} },
+        }
+        local bp2 = {
+            placeId = 100002, universeId = 999001, sessionId = "S2",
+            liveRemotes = { { name = "Attack", path = "RS.Attack", callsOut = 9 }, { name = "BossSkill", path = "RS.BossSkill", callsOut = 3 } },
+            catalogRemotes = {},
+            worldInteractables = { groupedPrompts = { { label = "DungeonChest", count = 2 } }, npcsAndMobs = { { name = "RaidBoss", path = "ws.RaidBoss" } }, zones = {}, gameplayTags = {} },
+            universePlaces = { currentPlaceName = "Dungeon", places = { { placeId = 100002, name = "Dungeon", visited = true } }, portalHints = {}, teleportEvents = {} },
+        }
+        local d1 = AP.mergeUniverseBlueprint(bp1, { dryRun = true })
+        local d2 = AP.mergeUniverseBlueprint(bp2, { dryRun = true, existingDoc = d1 })
+        local okU = (d2 and d2.schema == "RUM_UNIVERSE_BLUEPRINT_V1" and d2.summary.placesVisitedCount == 2 and d2.summary.liveRemotesCount == 2 and d2.summary.groupedPromptsCount == 2 and d2.summary.npcsCount == 1)
+        return okU, d2 and U.jenc(d2.summary) or "nil"
+    end }
+    tests[#tests + 1] = { "V425-03. AP.discoverUniversePlaces extracts PlaceIds from DataModules & TeleportService SourceCode", function()
+        local savedPortals = AP.Universe.portalHints
+        local res = AP.discoverUniversePlaces({
+            skipAssetService = true,
+            mockDataModules = { { name = "WorldsData", data = { Sea2 = { PlaceId = 88776655 } } } },
+            mockCodeMap = { k1 = { path = "RS.PortalClient", hash = "h_tp", text = "local img = 'rbxassetid://123456789'; TeleportService:Teleport(99887766, player)" } },
+        })
+        local f1, f2, fAsset = false, false, false
+        for _, p in ipairs(res.places or {}) do
+            if p.placeId == 88776655 then f1 = true end
+            if p.placeId == 99887766 then f2 = true end
+            if p.placeId == 123456789 then fAsset = true end
+        end
+        AP.Universe.placesById["88776655"] = nil
+        AP.Universe.placesById["99887766"] = nil
+        AP.Universe.placesById["123456789"] = nil
+        AP.Universe.portalHints = savedPortals
+        return (f1 and f2 and not fAsset), ("mod=%s|src=%s|assetIgnored=%s"):format(tostring(f1), tostring(f2), tostring(not fAsset))
+    end }
+    tests[#tests + 1] = { "V425-04. UiSettings persists autoReloadOnTeleport & buildTeleportReloadPayload returns Luau loader", function()
+        local s = AP.validateUiSettings({ autoReloadOnTeleport = true, zipMode = "AI" })
+        local code, kind = AP.buildTeleportReloadPayload()
+        return (s.autoReloadOnTeleport == true and type(code) == "string" and #code > 20), tostring(s.autoReloadOnTeleport) .. "|" .. tostring(kind)
+    end }
+    tests[#tests + 1] = { "V425-05. walkAnchorNode raised caps & WORLD.recordDynamicInstance ready", function()
+        return (WORLD.ANCHOR_CHILD_CAP >= 200 and WORLD.ANCHOR_MAX_TOTAL >= 300 and type(WORLD.recordDynamicInstance) == "function"),
+            ("childCap=%s|maxTotal=%s"):format(tostring(WORLD.ANCHOR_CHILD_CAP), tostring(WORLD.ANCHOR_MAX_TOTAL))
+    end }
+    tests[#tests + 1] = { "V426-01. SER.extractSubCommand splits BridgeNet2/Warp 1-2 byte binary string IDs", function()
+        local s1, k1 = SER.extractSubCommand({ "\1", "payload" })
+        local s2, k2 = SER.extractSubCommand({ { "\2", 123 } })
+        return (s1 == "bin_0x01" and k1 == "arg1_binary_id" and s2 == "tbin_0x02" and k2 == "arg1_table_binary_id"), tostring(s1) .. "|" .. tostring(s2)
+    end }
+    tests[#tests + 1] = { "V426-02. WORLD.collectSweepTargets supports radial Grid Sweep fallback on sparse StreamingEnabled maps", function()
+        local savedRep, savedMods = WORLD.lastReport, DATA_MOD.modules
+        WORLD.lastReport = { spawnLocations = {}, detectedZones = {}, touchPadsAndPortals = {}, targetAnchors = {} }
+        DATA_MOD.modules = { { name = "Islands", data = { Island1 = { x = 100, y = 10, z = 200 } } } }
+        local pts = WORLD.collectSweepTargets({ maxPoints = 12, enableGridFallback = true })
+        WORLD.lastReport, DATA_MOD.modules = savedRep, savedMods
+        return (#pts >= 8), "pts=" .. tostring(#pts)
+    end }
+    tests[#tests + 1] = { "V426-03. AP.mergeUniverseBlueprint prunes stale entries when placeVersion increases", function()
+        local bpV1 = {
+            placeId = 200001, placeVersion = 10, universeId = 888001, sessionId = "SV1",
+            liveRemotes = { { name = "OldRemote", path = "RS.OldRemote", callsOut = 4 } },
+            catalogRemotes = {}, worldInteractables = { groupedPrompts = {}, npcsAndMobs = {}, zones = {}, gameplayTags = {} },
+            universePlaces = { currentPlaceName = "World1", places = {}, portalHints = {}, teleportEvents = {} },
+        }
+        local bpV2 = {
+            placeId = 200001, placeVersion = 11, universeId = 888001, sessionId = "SV2",
+            liveRemotes = { { name = "NewRemote", path = "RS.NewRemote", callsOut = 2 } },
+            catalogRemotes = {}, worldInteractables = { groupedPrompts = {}, npcsAndMobs = {}, zones = {}, gameplayTags = {} },
+            universePlaces = { currentPlaceName = "World1", places = {}, portalHints = {}, teleportEvents = {} },
+        }
+        local d1 = AP.mergeUniverseBlueprint(bpV1, { dryRun = true })
+        local d2 = AP.mergeUniverseBlueprint(bpV2, { dryRun = true, existingDoc = d1 })
+        local hasOld, hasNew = false, false
+        for _, r in ipairs(d2.liveRemotes or {}) do
+            if r.path == "RS.OldRemote" then hasOld = true end
+            if r.path == "RS.NewRemote" then hasNew = true end
+        end
+        return (not hasOld and hasNew and d2.summary.lastPrunedPlaceVersion ~= nil), ("old=%s|new=%s"):format(tostring(hasOld), tostring(hasNew))
+    end }
+    tests[#tests + 1] = { "V426-04. UI_MAP.capturePopupButtons is registered and guarded", function()
+        return (type(UI_MAP.capturePopupButtons) == "function" and type(UI_MAP.dynamicPopupButtons) == "table"), tostring(type(UI_MAP.capturePopupButtons))
+    end }
+    tests[#tests + 1] = { "V426-05. UiSettings preserves mapSweepAllowTeleport & autoReloadOnTeleport", function()
+        local s = AP.validateUiSettings({ mapSweepAllowTeleport = true, autoReloadOnTeleport = true })
+        return (s.mapSweepAllowTeleport == true and s.autoReloadOnTeleport == true), tostring(s.mapSweepAllowTeleport) .. "|" .. tostring(s.autoReloadOnTeleport)
     end }
     local pass, fail, results = 0, 0, {}
     local totalN = #tests
@@ -12626,7 +13844,7 @@ label(dragHandle, "RUM AUTO PRO", UDim2.fromOffset(26, 0), UDim2.fromOffset(112,
 local verPill = mk("TextLabel", dragHandle, {
     Position = UDim2.fromOffset(138, 10), Size = UDim2.fromOffset(92, 18),
     BackgroundColor3 = PAL.bgSurface, Font = Enum.Font.GothamBold, TextSize = 9,
-    TextColor3 = PAL.greenSoft, Text = "V4.2.4 STUDIO", BorderSizePixel = 0,
+    TextColor3 = PAL.greenSoft, Text = "V4.2.6 MULTI-W", BorderSizePixel = 0,
 })
 rounded(verPill, 5); border(verPill)
 
@@ -12775,16 +13993,65 @@ local function mkGridBtn(parent, order, titleTxt, subTxt)
     return b, t, s
 end
 
--- TAB 2: PHU (3 Field Scan Tools in clean 3-row stack)
-mk("UIListLayout", tabPages.tools, { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder })
+-- TAB 2: PHU (4 Field Scan & Multi-World Tools in clean 4-row stack)
+mk("UIListLayout", tabPages.tools, { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder })
 local function mkToolRowBtn(parent, order, titleTxt, subTxt)
     local b, t, s = mkGridBtn(parent, order, titleTxt, subTxt)
-    b.Size = UDim2.new(1, 0, 0.333, -6)
+    b.Size = UDim2.new(1, 0, 0.25, -5)
+    t.Position = UDim2.fromOffset(10, 5)
+    s.Position = UDim2.fromOffset(10, 21)
+    s.Size = UDim2.new(1, -20, 0, 18)
     return b, t, s
 end
-local sweepBtn = mkToolRowBtn(tabPages.tools, 1, "MAP SWEEP", "Stream & quet map nhieu khu vuc (StreamingEnabled)")
+local sweepBtn = mkToolRowBtn(tabPages.tools, 1, "MAP SWEEP", "Stream & cong don toan map (StreamingEnabled + Grid)")
+do
+    local swTpBtn = mk("TextButton", sweepBtn, {
+        AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 5), Size = UDim2.fromOffset(66, 16),
+        BackgroundColor3 = PAL.bgSurfaceHov, TextColor3 = PAL.muted, Font = Enum.Font.GothamBold,
+        TextSize = 8, Text = "TP: OFF", BorderSizePixel = 0, AutoButtonColor = false, ZIndex = 4,
+    })
+    rounded(swTpBtn, 4); local swTpStroke = border(swTpBtn, PAL.stroke)
+    local function refreshSwTp()
+        local on = (AP.UiSettings and AP.UiSettings.mapSweepAllowTeleport == true)
+        swTpBtn.Text = on and "TP: ON" or "TP: OFF"
+        swTpBtn.TextColor3 = on and (PAL.amberSoft or PAL.amber) or PAL.muted
+        swTpStroke.Color = on and (PAL.amberStroke or PAL.amber) or PAL.stroke
+    end
+    refreshSwTp()
+    addConn(swTpBtn.Activated, function()
+        AP.UiSettings.mapSweepAllowTeleport = not (AP.UiSettings.mapSweepAllowTeleport == true)
+        AP.saveUiSettings()
+        refreshSwTp()
+        logMsg("INFO", "MAP SWEEP allowTeleport = " .. tostring(AP.UiSettings.mapSweepAllowTeleport) .. (AP.UiSettings.mapSweepAllowTeleport and " (can than game co Anti-TP)" or " (chi dung RequestStreamAroundAsync an toan)"))
+    end)
+end
 local probeBtn = mkToolRowBtn(tabPages.tools, 2, "UI PROBE", "Tu dong bam thu cac nut thuong phu an toan")
 local fireBtn  = mkToolRowBtn(tabPages.tools, 3, "FIRE NEAR", "Kich hoat nhanh Prompt/Click/Touch trong 45 studs")
+do
+    local tpBtn, tpTitle, tpSub = mkToolRowBtn(tabPages.tools, 4, "TP RELOAD: OFF", "Tu nap lai Scanner khi Teleport qua Place/World khac")
+    local tpStroke = tpBtn:FindFirstChildOfClass("UIStroke")
+    local function refreshTpBtn()
+        local on = (AP.UiSettings and AP.UiSettings.autoReloadOnTeleport == true)
+        local hasCap = (AP.executorCaps and AP.executorCaps.queue_on_teleport == true)
+        local _, srcKind = AP.buildTeleportReloadPayload()
+        local srcTag = (srcKind == "local_file") and "[LOCAL V4.2.6]" or ((srcKind == "getgenv_code") and "[ENV]" or "[GITHUB — chep file vao RUM_AutoPro/RUM_AutoPro_V4_2_6.lua]")
+        tpTitle.Text = on and ("TP RELOAD: ON  " .. (srcKind == "local_file" and "[LOCAL]" or "[WEB]")) or "TP RELOAD: OFF"
+        tpTitle.TextColor3 = on and (PAL.greenSoft or PAL.text) or PAL.text
+        tpSub.Text = hasCap and (on and ("queue_on_teleport " .. srcTag) or "Bat de tu nap lai Scanner khi qua Dungeon / World 2") or "Executor khong ho tro queue_on_teleport"
+        if tpStroke then tpStroke.Color = on and (PAL.accentGreen or PAL.greenSoft) or PAL.stroke end
+    end
+    refreshTpBtn()
+    addConn(tpBtn.Activated, function()
+        AP.UiSettings.autoReloadOnTeleport = not (AP.UiSettings.autoReloadOnTeleport == true)
+        AP.saveUiSettings()
+        refreshTpBtn()
+        if AP.UiSettings.autoReloadOnTeleport then
+            AP.armTeleportReload("hud_toggle")
+        else
+            logMsg("INFO", "TP RELOAD: OFF (khong tu nap lai khi Teleport).")
+        end
+    end)
+end
 
 -- TAB 3: LOG (Live Console + ZIP: AI/FULL/OFF + TEST + CALLER: GAME/ALL + LOG: ALL/MERGE + CLEAR)
 local logTop = mk("Frame", tabPages.logs, { Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1 })
@@ -12869,7 +14136,7 @@ pillRound(pill); border(pill)
 local pillScale = mk("UIScale", pill, { Scale = 1 })
 local dot = mk("Frame", pill, { Position = UDim2.fromOffset(9, 11), Size = UDim2.fromOffset(6, 6), BackgroundColor3 = PAL.greenSoft, BorderSizePixel = 0 })
 pillRound(dot)
-local miniLabel = label(pill, "V4.2.3 | 0%", UDim2.fromOffset(20, 0), UDim2.new(1, -24, 1, -2), 10, PAL.text, true)
+local miniLabel = label(pill, "V4.2.6 | 0%", UDim2.fromOffset(20, 0), UDim2.new(1, -24, 1, -2), 10, PAL.text, true)
 miniLabel.TextTruncate = Enum.TextTruncate.AtEnd
 local miniTrack = mk("Frame", pill, { Position = UDim2.new(0, 0, 1, -2), Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = PAL.bgSurfaceHov, BorderSizePixel = 0 })
 local miniFill = mk("Frame", miniTrack, { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = PAL.accentGreen, BorderSizePixel = 0 })
@@ -12987,7 +14254,7 @@ function Hub:SetProgress(pct, title, desc, badge, waiting)
     else
         progFill.BackgroundColor3 = PAL.accentGreen; miniFill.BackgroundColor3 = PAL.accentGreen
         badgeLbl.BackgroundColor3 = PAL.bgSurfaceHov; badgeLbl.TextColor3 = PAL.greenSoft; dot.BackgroundColor3 = PAL.greenSoft
-        miniLabel.Text = string.format("V4.2.3 | %d%%", pct)
+        miniLabel.Text = string.format("V4.2.6 | %d%%", pct)
     end
     local phase = AP.runState.phase
     if AP.runState.state == "RUNNING" and phase ~= "PLAYTEST" then
@@ -13303,7 +14570,8 @@ addConn(sweepBtn.Activated, function()
     AP.runUiTask("map_sweep", function(valid)
         FUZZ.emergencyStop = false
         AP.setRunState("RUNNING", "SWEEP", "Dang quet stream cac khu vuc map...")
-        local rep = WORLD.sweepMapStream({}, function(msg) if valid() then AP.setRunState("RUNNING", "SWEEP", msg) end end)
+        local allowTp = (AP.UiSettings and AP.UiSettings.mapSweepAllowTeleport == true)
+        local rep = WORLD.sweepMapStream({ allowTeleport = allowTp }, function(msg) if valid() then AP.setRunState("RUNNING", "SWEEP", msg) end end)
         if valid() then
             local st = (rep.status == "NO_TARGETS") and "NO_SAMPLES" or ((rep.status == "STOPPED") and "STOPPED" or "COMPLETED")
             AP.setRunState(st, "SWEEP", ("Map Sweep: %d/%d khu vuc."):format(rep.sweptPoints or 0, rep.totalTargets or 0)); if sweepBtn then sweepBtn.Text = "MAP SWEEP" end
@@ -13339,7 +14607,7 @@ addConn(testBtn.Activated, function()
         AP.setRunState("RUNNING", "SELFTEST", ("Running %d isolated self-tests..."):format(AP.SELF_TEST_TOTAL))
         task.wait()
         local p, f = AP.runSelfTests()
-        if valid() then AP.setTaskProgress("SELFTEST", 100, ("Test 100%%: %d PASS / %d FAIL"):format(p, f)); AP.setRunState((f == 0) and "COMPLETED" or "ERROR", "SELFTEST", ("Self-Test: %d PASS / %d FAIL"):format(p, f)); if testBtn then testBtn.Text = "TEST 85" end end
+        if valid() then AP.setTaskProgress("SELFTEST", 100, ("Test 100%%: %d PASS / %d FAIL"):format(p, f)); AP.setRunState((f == 0) and "COMPLETED" or "ERROR", "SELFTEST", ("Self-Test: %d PASS / %d FAIL"):format(p, f)); if testBtn then testBtn.Text = "TEST " .. tostring(AP.SELF_TEST_TOTAL) end end
     end)
 end)
 
@@ -13641,18 +14909,48 @@ else
         local pN = (okZ and zc == 1 and 1 or 0) + (okH and 1 or 0) + (okS and 1 or 0)
         AP.lastSelfTestReport = { status = (pN == 3) and "SMOKE_PASS_3_OF_3" or "SMOKE_FAIL", executedAtUtc = U.utc(), total = AP.SELF_TEST_TOTAL, executed = 3, pass = pN, fail = 3 - pN, scope = "BOOT_SMOKE_ONLY", results = {} }
     end)
-    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V4.2.3 Obsidian.")
+    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V4.2.6 Multi-World.")
 end
-logMsg("INFO", ("RUM AutoPro x SCANxGPT V4.2.3 Obsidian ready! UI=%s | Exec=%s | Dir=%s"):format(
+logMsg("INFO", ("RUM AutoPro x SCANxGPT V4.2.6 Multi-World ready! UI=%s | Exec=%s | Dir=%s"):format(
     tostring(AP.UI_CONTAINER_KIND), tostring(AP.executorCaps and AP.executorCaps.executor or "?"), tostring(FS.ensureDir())))
 
--- V3.9.8 Pre-Teleport auto-flush & Old Spill cleanup (keep latest 2)
+-- V4.2.5 Pre-Teleport auto-flush, Universe Place tracking, Teleport Handoff & queue_on_teleport reload
 pcall(function()
     if LocalPlayer and LocalPlayer.OnTeleport then
-        addConn(LocalPlayer.OnTeleport, function()
+        addConn(LocalPlayer.OnTeleport, function(tpState, placeId, spawnName)
+            local stateStr = tostring(tpState or "?")
+            local pidNum = tonumber(placeId) or 0
+            AP.Universe.teleportEvents[#AP.Universe.teleportEvents + 1] = {
+                t = U.utc(), state = stateStr, fromPlaceId = AP.PLACE_ID, toPlaceId = pidNum, spawnName = tostring(spawnName or ""),
+            }
+            if pidNum >= 100000 then
+                AP.registerUniversePlace(pidNum, { source = "OnTeleport:" .. stateStr })
+            end
             if SPY.spill then pcall(SPY.spill.flush, 40) end
             pcall(SOS.save)
+            if stateStr:find("Started", 1, true) or stateStr:find("InProgress", 1, true) then
+                pcall(AP.writeTeleportHandoff, pidNum, spawnName)
+                if AP.UiSettings and AP.UiSettings.autoReloadOnTeleport == true and not AP.Universe._teleportQueued then
+                    pcall(AP.armTeleportReload, "OnTeleport")
+                end
+            end
         end)
+    end
+end)
+-- V4.2.5 Auto-resume REC immediately on boot if we just teleported from another Place in the same Universe
+task.defer(function()
+    local handoff = nil
+    pcall(function() handoff = AP.consumeTeleportHandoff() end)
+    if type(handoff) == "table" then
+        logMsg("INFO", ("Teleport Handoff nhan tu Place %s -> Place %s (Universe %s)."):format(
+            tostring(handoff.fromPlaceId), tostring(AP.PLACE_ID), tostring(AP.UNIVERSE_ID)))
+        if handoff.autoStartRec == true and not REC.active then
+            pcall(REC.start)
+            logMsg("INFO", "TP HANDOFF: Tu dong bat lai REC ngay khi vao Place moi!")
+        end
+    end
+    if AP.UiSettings and AP.UiSettings.autoReloadOnTeleport == true then
+        pcall(AP.armTeleportReload, "boot_auto")
     end
 end)
 task.defer(function()
