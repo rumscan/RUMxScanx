@@ -474,8 +474,8 @@ do
         }
     end
     function AP.detectFrameworksWithAdapters(fwList, codeMap)
-        local fwl = fwList or (GC_SCAN.lastReport and GC_SCAN.lastReport.detectedFrameworks) or {}
-        local cm = codeMap or (SRC and SRC.codeMap) or {}
+        local fwl = fwList or (AP.LiveGC and AP.LiveGC.lastReport and AP.LiveGC.lastReport.detectedFrameworks) or {}
+        local cm = codeMap or (AP.Source and AP.Source.codeMap) or {}
         local detected = {}
         for name, adapter in pairs(AP.FrameworkAdapters) do
             local okD, hit, evidence = pcall(adapter.detect, fwl, cm)
@@ -696,7 +696,7 @@ function AP.validateUiSettings(raw)
     local zm = tostring(raw.zipMode or "AI"):upper()
     if zm ~= "AI" and zm ~= "FULL" and zm ~= "OFF" then zm = "AI" end
     local fm = tostring(raw.fuzzMode or "safe"):lower()
-    if fm ~= "safe" and fm ~= "aggressive" and fm ~= "full" then fm = "safe" end
+    if fm ~= "safe" and fm ~= "destructive" and fm ~= "aggressive" and fm ~= "full" then fm = "safe" end
     local tpUrl = type(raw.teleportReloadUrl) == "string" and raw.teleportReloadUrl:sub(1, 300) or ""
     return {
         schemaVersion = 1,
@@ -1296,14 +1296,15 @@ end
 function AP.resetStaleSosCorpus(curPlaceVersion)
     local pv = curPlaceVersion or AP.PLACE_VERSION
     local removed = 0
-    if type(SOS) == "table" and type(SOS.doc) == "table" and type(SOS.doc.byRemote) == "table" then
-        for rp, rec in pairs(SOS.doc.byRemote) do
+    local sos = AP.SOS
+    if type(sos) == "table" and type(sos.doc) == "table" and type(sos.doc.byRemote) == "table" then
+        for rp, rec in pairs(sos.doc.byRemote) do
             if type(rec) == "table" and rec.lastPlaceVersion ~= nil and rec.lastPlaceVersion ~= pv then
-                SOS.doc.byRemote[rp] = nil
+                sos.doc.byRemote[rp] = nil
                 removed = removed + 1
             end
         end
-        if removed > 0 then SOS.dirty = true end
+        if removed > 0 then sos.dirty = true end
     end
     return removed
 end
@@ -7355,7 +7356,8 @@ function AP.discoverUniversePlaces(opts)
     local placesList = {}
     for _, pl in pairs(AP.Universe.placesById) do placesList[#placesList + 1] = pl end
     table.sort(placesList, function(a, b)
-        if a.visited ~= b.visited then return a.visited == true end
+        local av, bv = (a.visited == true), (b.visited == true)
+        if av ~= bv then return av end
         return (a.placeId or 0) < (b.placeId or 0)
     end)
     return {
@@ -7447,6 +7449,7 @@ function AP.mergeUniverseBlueprint(studioBlueprint, opts)
         doc.catalogRemotes = pruneListByPlaceId(doc.catalogRemotes)
         doc.staticSubCommands = pruneListByPlaceId(doc.staticSubCommands)
         doc.uiRemoteHints = pruneListByPlaceId(doc.uiRemoteHints)
+        doc.dynamicPopupButtons = pruneListByPlaceId(doc.dynamicPopupButtons)
         if type(doc.universePlaces) == "table" then
             doc.universePlaces.portalHints = pruneListByPlaceId(doc.universePlaces.portalHints)
         end
@@ -14050,7 +14053,7 @@ local function mkToolRowBtn(parent, order, titleTxt, subTxt)
     s.Size = UDim2.new(1, -20, 0, 18)
     return b, t, s
 end
-local sweepBtn = mkToolRowBtn(tabPages.tools, 1, "MAP SWEEP", "Stream & cong don toan map (StreamingEnabled + Grid)")
+local sweepBtn, sweepTitle = mkToolRowBtn(tabPages.tools, 1, "MAP SWEEP", "Stream & cong don toan map (StreamingEnabled + Grid)")
 do
     local swTpBtn = mk("TextButton", sweepBtn, {
         AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 5), Size = UDim2.fromOffset(66, 16),
@@ -14072,8 +14075,8 @@ do
         logMsg("INFO", "MAP SWEEP allowTeleport = " .. tostring(AP.UiSettings.mapSweepAllowTeleport) .. (AP.UiSettings.mapSweepAllowTeleport and " (can than game co Anti-TP)" or " (chi dung RequestStreamAroundAsync an toan)"))
     end)
 end
-local probeBtn = mkToolRowBtn(tabPages.tools, 2, "UI PROBE", "Tu dong bam thu cac nut thuong phu an toan")
-local fireBtn  = mkToolRowBtn(tabPages.tools, 3, "FIRE NEAR", "Kich hoat nhanh Prompt/Click/Touch trong 45 studs")
+local probeBtn, probeTitle = mkToolRowBtn(tabPages.tools, 2, "UI PROBE", "Tu dong bam thu cac nut thuong phu an toan")
+local fireBtn, fireTitle   = mkToolRowBtn(tabPages.tools, 3, "FIRE NEAR", "Kich hoat nhanh Prompt/Click/Touch trong 45 studs")
 do
     local tpBtn, tpTitle, tpSub = mkToolRowBtn(tabPages.tools, 4, "TP RELOAD: OFF", "Tu nap lai Scanner khi Teleport qua Place/World khac")
     local tpStroke = tpBtn:FindFirstChildOfClass("UIStroke")
@@ -14513,14 +14516,14 @@ onTaskProgressUi = function(phase, pct, detail)
         cards.fuzz.title.Text = (pct < 100) and ("STOP " .. tostring(pct) .. "%") or "3. FUZZ & Rate"
     elseif phase == "EXPORT" and cards and cards.exp and cards.exp.title then
         cards.exp.title.Text = (pct < 100) and ("EXPORT " .. tostring(pct) .. "%") or "4. EXPORT Pack"
-    elseif phase == "SWEEP" and sweepBtn then
-        sweepBtn.Text = (pct < 100) and ("SWEEP " .. tostring(pct) .. "%") or "MAP SWEEP"
-    elseif phase == "PROBE" and probeBtn then
-        probeBtn.Text = (pct < 100) and ("PROBE " .. tostring(pct) .. "%") or "UI PROBE"
+    elseif phase == "SWEEP" and sweepTitle then
+        sweepTitle.Text = (pct < 100) and ("SWEEP " .. tostring(pct) .. "%") or "MAP SWEEP"
+    elseif phase == "PROBE" and probeTitle then
+        probeTitle.Text = (pct < 100) and ("PROBE " .. tostring(pct) .. "%") or "UI PROBE"
     elseif phase == "SELFTEST" and testBtn then
         testBtn.Text = (pct < 100) and ("TEST " .. tostring(pct) .. "%") or ("TEST " .. tostring(AP.SELF_TEST_TOTAL))
-    elseif phase == "FIRE" and fireBtn then
-        fireBtn.Text = (pct < 100) and ("FIRE " .. tostring(pct) .. "%") or "FIRE NEAR"
+    elseif phase == "FIRE" and fireTitle then
+        fireTitle.Text = (pct < 100) and ("FIRE " .. tostring(pct) .. "%") or "FIRE NEAR"
     end
 end
 
@@ -14656,7 +14659,7 @@ addConn(sweepBtn.Activated, function()
         local rep = WORLD.sweepMapStream({ allowTeleport = allowTp }, function(msg) if valid() then AP.setRunState("RUNNING", "SWEEP", msg) end end)
         if valid() then
             local st = (rep.status == "NO_TARGETS") and "NO_SAMPLES" or ((rep.status == "STOPPED") and "STOPPED" or "COMPLETED")
-            AP.setRunState(st, "SWEEP", ("Map Sweep: %d/%d khu vuc."):format(rep.sweptPoints or 0, rep.totalTargets or 0)); if sweepBtn then sweepBtn.Text = "MAP SWEEP" end
+            AP.setRunState(st, "SWEEP", ("Map Sweep: %d/%d khu vuc."):format(rep.sweptPoints or 0, rep.totalTargets or 0)); if sweepTitle then sweepTitle.Text = "MAP SWEEP" end
         end
     end)
 end)
@@ -14668,20 +14671,24 @@ addConn(probeBtn.Activated, function()
         local rep = UI_MAP.autoProbeSafeButtons({}, function(msg) if valid() then AP.setRunState("RUNNING", "PROBE", msg) end end)
         if valid() then
             local st = (rep.status == "NO_CANDIDATES") and "NO_SAMPLES" or ((rep.status == "STOPPED") and "STOPPED" or "COMPLETED")
-            AP.setRunState(st, "PROBE", ("UI Probe: %d/%d nut an toan."):format(rep.probedCount or 0, rep.totalCandidates or 0)); if probeBtn then probeBtn.Text = "UI PROBE" end
+            AP.setRunState(st, "PROBE", ("UI Probe: %d/%d nut an toan."):format(rep.probedCount or 0, rep.totalCandidates or 0)); if probeTitle then probeTitle.Text = "UI PROBE" end
         end
     end)
 end)
 addConn(fireBtn.Activated, function()
+    if AP.closed then return end
     task.spawn(function()
+        AP.beginTaskProgress("FIRE", "Fire 0%: Bat dau...")
         AP.setRunState("RUNNING", "FIRE", "Tim Prompt/Click/Touch trong 45 studs...")
         AP.setTaskProgress("FIRE", 35, "Fire 35%: Tim vat the gan nhat...")
-        local ok, info = WORLD.fireNearestInteractable(45)
+        local okCall, ok, info = pcall(WORLD.fireNearestInteractable, 45)
+        if not okCall then ok, info = false, ok end
         AP.setTaskProgress("FIRE", 100, ok and "Fire 100%: Da kich hoat!" or "Fire 100%: Ket thuc")
+        AP.endTaskProgress("FIRE")
         if ok then AP.setRunState("COMPLETED", "FIRE", "Da kich hoat: " .. (tostring(info):match("([^%.]+)$") or tostring(info)))
         elseif info == "none_in_range" then AP.setRunState("NO_SAMPLES", "FIRE", "Khong co Prompt/Click/Touch trong 45 studs.")
         else AP.setRunState("ERROR", "FIRE", "Fire loi: " .. tostring(info)) end
-        if fireBtn then fireBtn.Text = "FIRE NEAR" end
+        if fireTitle then fireTitle.Text = "FIRE NEAR" end
     end)
 end)
 addConn(testBtn.Activated, function()
@@ -15028,6 +15035,10 @@ task.defer(function()
             tostring(handoff.fromPlaceId), tostring(AP.PLACE_ID), tostring(AP.UNIVERSE_ID)))
         if handoff.autoStartRec == true and not REC.active then
             pcall(REC.start)
+            if REC.active then
+                if cards and cards.rec and cards.rec.title then cards.rec.title.Text = "STOP REC" end
+                AP.setRunState("RUNNING", "PLAYTEST", "TP Handoff: dang ghi lai playtest o Place moi...")
+            end
             logMsg("INFO", "TP HANDOFF: Tu dong bat lai REC ngay khi vao Place moi!")
         end
     end
