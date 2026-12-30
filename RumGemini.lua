@@ -8331,6 +8331,7 @@ function AP.validateExport(opts)
     expectedNorm["RUM_AUTOPRO_SOS_CORPUS.json"] = true
     expectedNorm["RUM_AUTOPRO_SESSION_INDEX.json"] = true
     expectedNorm["MERGED_SESSIONS.json"] = true
+    expectedNorm["SOURCE_REGISTRY.json"] = true
     expectedNorm["UNIVERSE_BLUEPRINT.json"] = true
     expectedNorm["TELEPORT_HANDOFF.json"] = true
     expectedNorm["UI_Settings.json"] = true
@@ -12623,6 +12624,11 @@ function AP.exportAll(opts)
         logMsg("INFO", "Duong dan da copy vao Clipboard! De nen ZIP: mo File Explorer -> " .. tostring(dir) .. " -> Ctrl+A -> Compress to ZIP.")
     else
         local seqDet = (validationReport and validationReport.sequenceMismatchDetail) and (" | " .. validationReport.sequenceMismatchDetail) or ""
+        if validationReport and type(validationReport.orphanFiles) == "table" and #validationReport.orphanFiles > 0 then
+            local show = {}
+            for oi = 1, math.min(#validationReport.orphanFiles, 8) do show[oi] = tostring(validationReport.orphanFiles[oi]) end
+            seqDet = seqDet .. " | orphanFiles=" .. table.concat(show, ",")
+        end
         logMsg("ERROR", ("XUAT CANH BAO: failed=%d, validator=%s (missing=%d, hashErr=%d, jsonErr=%d, orphan=%d, lost=%d%s)"):format(
             failedCnt, tostring(validationReport and validationReport.verdict),
             #(validationReport and validationReport.missingFiles or {}),
@@ -13148,7 +13154,7 @@ function AP.runSelfTests()
                     local out = {}
                     for k in pairs(mem) do
                         local bn = tostring(k):gsub("\\", "/"):match("([^/]+)$") or k
-                        if not bn:find("SOS_CORPUS", 1, true) and not bn:find("SESSION_INDEX", 1, true) and not bn:find("MERGED_SESSIONS", 1, true) then
+                        if not bn:find("SOS_CORPUS", 1, true) and not bn:find("SESSION_INDEX", 1, true) and not bn:find("MERGED_SESSIONS", 1, true) and not bn:find("SOURCE_REGISTRY", 1, true) then
                             out[#out + 1] = bn
                         end
                     end
@@ -13168,7 +13174,8 @@ function AP.runSelfTests()
             FS.filesWritten, SPY.logs, TRACE.order, TRACE.events, TRACE.downgradedEvents, TRACE.lastReconciliation, AP.lastUnifiedSummary = svFiles, svLogs, svOrder, svEvents, svDown, svLastRec, svLastSum
             AP.busy, SPY.stats.outCalls = svBusy, svOutCalls
             if not okCall then return false, "err:" .. tostring(ok1) end
-            return (ok1 == true and ok2 == true and v1 and v1.verdict == "PASS" and v2 and v2.verdict == "PASS" and balanced and hasPack and hasRaw), tostring(v1 and v1.verdict) .. "|" .. tostring(v2 and v2.verdict) .. "|" .. tostring(balanced)
+            local oNote = (v2 and type(v2.orphanFiles) == "table" and #v2.orphanFiles > 0) and ("|orphans=" .. table.concat(v2.orphanFiles, ",")) or ""
+            return (ok1 == true and ok2 == true and v1 and v1.verdict == "PASS" and v2 and v2.verdict == "PASS" and balanced and hasPack and hasRaw), tostring(v1 and v1.verdict) .. "|" .. tostring(v2 and v2.verdict) .. "|" .. tostring(balanced) .. oNote
         end },
         { "51. V3.2 Pure-Luau PKZIP Store + CRC32 builds valid archive header & EOCD", function()
             local zb, cnt = ZIP.build({ ["00_AI_READ_FIRST.md"] = "# OK", ["01.json"] = '{"a":1}' })
