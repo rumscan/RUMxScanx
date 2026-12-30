@@ -1,9 +1,10 @@
 -- =====================================================================
--- RUM AUTO PRO x SCANxGemini V4.2.6 OBSIDIAN HUB (Multi-World, Streaming & Binary Net Pro)
+-- RUM AUTO PRO x SCANxGemini V4.2.7 OBSIDIAN HUB (Multi-World, Streaming & Binary Net Pro)
 -- Core Engine: 4-Tier Remote Spy + Direct Hook + Lossless JSONL Spill
 --              Fuzz / Binary-Search Burst / Precondition Learner / SOS
 --              Source Decompiler + Data Modules + Live GC + World/UI Map
 -- Changelog:
+--   * V4.2.7: Universe Nesting & Compatibility Upgrade (nest Place_<id>/<session> under Universe_<id>/; FS.resolvePlaceReadPath legacy fallback for SOS_CORPUS/SESSION_INDEX/MERGED_SESSIONS; ignore 01b_REMOTES_RAW_POST_*.jsonl in orphan validator; SOURCE_REGISTRY.json validator sync; HUD/handoff/sort/forward-ref bugfixes; V4.2.7 header sync)
 --   * V4.2.6: Precision & Coverage Upgrade (MAP SWEEP grid-sweep fallback + plain {x,y,z}/targetAnchors coords + opt-in HUD TP:OFF/ON toggle; ByteNet/Blink/BridgeNet2/Warp binary packetId & 1-4 byte control-string sub-command extraction; debounced Dynamic Popup button capture during REC; TP RELOAD [LOCAL V4.2.6] vs [GITHUB] HUD source warning; stale placeVersion pruning in UNIVERSE_BLUEPRINT.json)
 --   * V4.2.5: Large-Map & Multi-World / Multi-Place Upgrade (WORLD.cumulativeCache per-chunk accumulation during Map Sweep & REC so StreamingEnabled never loses unloaded chunks; Universe-level merged RUM_AutoPro/Universe_<UniverseId>/UNIVERSE_BLUEPRINT.json + AI/00_UNIVERSE_BLUEPRINT.json; automatic universePlaces discovery via AssetService:GetGamePlacesAsync + DataModules + SourceCode + OnTeleport; queue_on_teleport auto-reload HUD toggle with TELEPORT_HANDOFF auto-REC resume; raised walkAnchorNode caps [250 children/folder, 350 total] + dynamic Boss/NPC/Prompt capture via workspace.DescendantAdded during REC)
 --   * V4.2.4: RUM Studio Lua Deep Compatibility Upgrade (Fix U.redact() corrupting Roblox @ paths to Replica[REDACTED_EMAIL]; fix line-460 Luau syntax bug; add uncalledRemotesCatalog + static callSiteIndex; expand mineStaticSubCommands for wrapper/multiline calls; filter UI/decor noise in WORLD.scanNow + groupedPrompts; add Travel/Vehicle/Gather/Survival domains; export AI/00_STUDIO_BLUEPRINT.json so lightweight ZIP:AI has 100% game intel!)
@@ -107,7 +108,7 @@ do
 end
 
 local AP = {
-    VERSION = "4.2.6-obsidian-multiworld",
+    VERSION = "4.2.7-obsidian-multiworld",
     SELF_TEST_TOTAL = 124,
     PLACE_ID = game.PlaceId,
     UNIVERSE_ID = (function() local ok, v = pcall(function() return game.GameId end); return ok and tonumber(v) or 0 end)(),
@@ -799,10 +800,13 @@ function FS.ensureDir()
     local c = FS.caps()
     if c.makefolder and c.isfolder then
         local d1 = AP.ROOT_FOLDER
-        local d2 = d1 .. "/Place_" .. tostring(AP.PLACE_ID)
+        local dU = FS.ensureUniverseDir()
+        local base = (type(dU) == "string" and dU ~= "") and dU or d1
+        local d2 = base .. "/Place_" .. tostring(AP.PLACE_ID)
         local d3 = d2 .. "/" .. AP.SESSION_ID
         local ok = pcall(function()
             if not isfolder(d1) then makefolder(d1) end
+            if base ~= d1 and not isfolder(base) then makefolder(base) end
             if not isfolder(d2) then makefolder(d2) end
             if not isfolder(d3) then makefolder(d3) end
         end)
@@ -822,6 +826,20 @@ function FS.placePathFor(filename)
     local _, pd = FS.ensureDir()
     if pd ~= "" then return pd .. "/" .. filename end
     return "Place_" .. tostring(AP.PLACE_ID) .. "_" .. filename
+end
+
+function FS.resolvePlaceReadPath(filename, existsFn)
+    local cur = FS.placePathFor(filename)
+    local efn = existsFn or isfile
+    if type(efn) ~= "function" then return cur end
+    local okC, exC = pcall(efn, cur)
+    if okC and exC == true then return cur end
+    local legacy = AP.ROOT_FOLDER .. "/Place_" .. tostring(AP.PLACE_ID) .. "/" .. filename
+    if legacy ~= cur then
+        local okL, exL = pcall(efn, legacy)
+        if okL and exL == true then return legacy end
+    end
+    return cur
 end
 
 function FS.ensureUniverseDir()
@@ -2744,7 +2762,7 @@ function SOS.load(opts)
     local pv = opts.placeVersion or AP.PLACE_VERSION
     local doc = opts.doc
     if type(doc) ~= "table" and type(readfile) == "function" and type(isfile) == "function" then
-        local fp = SOS.filePath()
+        local fp = FS.resolvePlaceReadPath("RUM_AUTOPRO_SOS_CORPUS.json", isfile)
         local okE, ex = pcall(isfile, fp)
         if okE and ex then
             local okR, raw = pcall(readfile, fp)
@@ -3058,7 +3076,7 @@ end
 function SOS.loadSessionIndex(opts)
     local rfn = (opts and opts.backend and opts.backend.read) or readfile
     local efn = (opts and opts.backend and opts.backend.exists) or isfile
-    local idxPath = SOS.sessionIndexPath()
+    local idxPath = FS.resolvePlaceReadPath("RUM_AUTOPRO_SESSION_INDEX.json", efn)
     if type(rfn) == "function" then
         local exists = (type(efn) ~= "function") or (select(2, pcall(efn, idxPath)) == true)
         if exists then
@@ -7100,7 +7118,7 @@ function AP.buildTeleportReloadPayload()
     if customCode then return customCode, "getgenv_code" end
     local settingsPath = AP.ROOT_FOLDER .. "/UI_Settings.json"
     local guardPrefix = ([[local okCfg, cfgTxt = pcall(function() return type(readfile) == "function" and readfile(%q) or "" end); if okCfg and type(cfgTxt) == "string" and cfgTxt:find('"autoReloadOnTeleport":false', 1, true) then return end; ]]):format(settingsPath)
-    local localCandidates = { AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_6_124PASS.lua", AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_6_FIX14.lua", AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_6.lua", AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_5.lua" }
+    local localCandidates = { AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_7_124PASS.lua", AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_7.lua", AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_6_124PASS.lua", AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_6_FIX14.lua", AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_6.lua", AP.ROOT_FOLDER .. "/RUM_AutoPro_V4_2_5.lua" }
     local localFile = nil
     if type(isfile) == "function" then
         for _, cand in ipairs(localCandidates) do
@@ -8027,11 +8045,12 @@ function SOS.mergeWithCrossSessions(remotesSummary, opts)
     local rfn = (opts and opts.backend and opts.backend.read) or readfile
     local efn = (opts and opts.backend and opts.backend.exists) or isfile
     local mp = SOS.mergedSessionsPath()
+    local readMp = FS.resolvePlaceReadPath("MERGED_SESSIONS.json", efn)
     local doc = nil
     if type(rfn) == "function" then
-        local exists = (type(efn) ~= "function") or (select(2, pcall(efn, mp)) == true)
+        local exists = (type(efn) ~= "function") or (select(2, pcall(efn, readMp)) == true)
         if exists then
-            local okR, raw = pcall(rfn, mp)
+            local okR, raw = pcall(rfn, readMp)
             if okR and type(raw) == "string" then
                 local dec = U.jdec(raw)
                 if type(dec) == "table" and dec.schema == "RUM_MERGED_SESSIONS_V1" then doc = dec end
@@ -8452,7 +8471,7 @@ function AP.validateExport(opts)
         if okL and type(diskFiles) == "table" then
             for _, df in ipairs(diskFiles) do
                 local bn = normName(df)
-                if not expectedNorm[bn] and bn:sub(-4):lower() ~= ".zip" then report.orphanFiles[#report.orphanFiles + 1] = bn end
+                if not expectedNorm[bn] and bn:sub(-4):lower() ~= ".zip" and not bn:match("^01b_REMOTES_RAW_POST_%d+%.jsonl$") then report.orphanFiles[#report.orphanFiles + 1] = bn end
             end
         else report.orphanCheckSkipped = true end
     else report.orphanCheckSkipped = true end
@@ -10938,7 +10957,7 @@ local function buildRemoteSummaryAndStarter(customRemotesList)
 
     local starter = {
         "-- ============================================================",
-        "-- RUM AUTO PRO x SCANxGPT V4.2.3 - PRECONDITION-AWARE AUTO STARTER TEMPLATE",
+        "-- RUM AUTO PRO x SCANxGPT V4.2.7 - PRECONDITION-AWARE AUTO STARTER TEMPLATE",
         "-- UniverseId : " .. tostring(AP.UNIVERSE_ID) .. " | PlaceId : " .. tostring(AP.PLACE_ID) .. " (v" .. tostring(AP.PLACE_VERSION) .. ")",
         "-- Session : " .. AP.SESSION_ID,
         "-- Created : " .. U.utc(),
@@ -10992,7 +11011,7 @@ function AP.buildKaitunLoop(remotesSummary, actionMeta)
 
     local outLines = {
         "-- ============================================================",
-        "-- RUM AUTO PRO x SCANxGPT V4.2.3 - AUTO-DETECTED KAITUN LOOP (STANDALONE)",
+        "-- RUM AUTO PRO x SCANxGPT V4.2.7 - AUTO-DETECTED KAITUN LOOP (STANDALONE)",
         "-- UniverseId : " .. tostring(AP.UNIVERSE_ID) .. " | PlaceId : " .. tostring(AP.PLACE_ID) .. " (v" .. tostring(AP.PLACE_VERSION) .. ")",
         "-- Session : " .. AP.SESSION_ID,
         "-- Created : " .. U.utc(),
@@ -11471,7 +11490,7 @@ function AP.exportAll(opts)
 
         local expDir = FS.ensureDir()
         local instrText = table.concat({
-            "=== RUM AUTO PRO x SCANxGPT V4.2.3 - ZIP EXPORT INSTRUCTIONS FOR AI ===",
+            "=== RUM AUTO PRO x SCANxGPT V4.2.7 - ZIP EXPORT INSTRUCTIONS FOR AI ===",
             "Thu muc xuat: " .. tostring(expDir),
             "Session     : " .. AP.SESSION_ID,
             "",
@@ -11579,7 +11598,7 @@ function AP.exportAll(opts)
         local handoffLabel = handoffReady and "READY_FOR_HANDOFF" or (filesClean and "PARTIAL_NEEDS_MORE_PLAYTEST" or "NOT_READY_FOR_HANDOFF")
 
         local md = {
-            "# RUM AUTO PRO x SCANxGPT V4.2.3 - DATA HANDOFF PACK (5 Mandatory Core Pillars)",
+            "# RUM AUTO PRO x SCANxGPT V4.2.7 - DATA HANDOFF PACK (5 Mandatory Core Pillars)",
             "",
             ("- **HANDOFF_STATUS:** `%s` | **Validator:** `%s` | **Trace:** `%s` | **SelfTest:** `%s`"):format(
                 handoffLabel, valVerdict, tostring(validationReport and validationReport.traceVerdict or "SKIP"), tostring(AP.lastSelfTestReport and AP.lastSelfTestReport.status or "NOT_RUN")),
@@ -12571,7 +12590,7 @@ function AP.exportAll(opts)
                 end
             end
             if not opts.backend then AP.setExportProgress(100, "Export 100%: Hoan tat!") end
-            logMsg("INFO", ("Exported AI/ V4.2.6 pack [%s | %d files]: %s"):format(
+            logMsg("INFO", ("Exported AI/ V4.2.7 pack [%s | %d files]: %s"):format(
                 archetype, #packFilesOrdered, table.concat(exportedSizes, ", ")))
         end)
         if not okAiExp then
@@ -13656,8 +13675,8 @@ function AP.runSelfTests()
         local okGuard = (FUZZ.isSkippedBySafety("RS.SellItem") == true and FUZZ.isSkippedBySafety("RS.Rebirth") == true)
         return (okCfg and okGuard and #tests >= 100), tostring(okCfg) .. "|" .. tostring(okGuard)
     end }
-    tests[#tests + 1] = { "P2-06. Version strings & SELF_TEST_TOTAL consistent with V4.2.6", function()
-        return (AP.SELF_TEST_TOTAL == 124 and tostring(AP.VERSION):find("4.2.6", 1, true) ~= nil), "total=" .. tostring(AP.SELF_TEST_TOTAL) .. "|ver=" .. tostring(AP.VERSION)
+    tests[#tests + 1] = { "P2-06. Version strings & SELF_TEST_TOTAL consistent with V4.2.7", function()
+        return (AP.SELF_TEST_TOTAL == 124 and tostring(AP.VERSION):find("4.2.7", 1, true) ~= nil), "total=" .. tostring(AP.SELF_TEST_TOTAL) .. "|ver=" .. tostring(AP.VERSION)
     end }
     tests[#tests + 1] = { "V425-01. WORLD.cumulativeCache preserves unloaded StreamingEnabled chunks across snapshots", function()
         local savedCache, savedReport, savedGroups = WORLD.cumulativeCache, WORLD.lastReport, WORLD._promptGroups
@@ -13901,7 +13920,7 @@ label(dragHandle, "RUM AUTO PRO", UDim2.fromOffset(26, 0), UDim2.fromOffset(112,
 local verPill = mk("TextLabel", dragHandle, {
     Position = UDim2.fromOffset(138, 10), Size = UDim2.fromOffset(92, 18),
     BackgroundColor3 = PAL.bgSurface, Font = Enum.Font.GothamBold, TextSize = 9,
-    TextColor3 = PAL.greenSoft, Text = "V4.2.6 MULTI-W", BorderSizePixel = 0,
+    TextColor3 = PAL.greenSoft, Text = "V4.2.7 MULTI-W", BorderSizePixel = 0,
 })
 rounded(verPill, 5); border(verPill)
 
@@ -14091,7 +14110,7 @@ do
         local on = (AP.UiSettings and AP.UiSettings.autoReloadOnTeleport == true)
         local hasCap = (AP.executorCaps and AP.executorCaps.queue_on_teleport == true)
         local _, srcKind = AP.buildTeleportReloadPayload()
-        local srcTag = (srcKind == "local_file") and "[LOCAL V4.2.6]" or ((srcKind == "getgenv_code") and "[ENV]" or "[GITHUB — chep file vao RUM_AutoPro/RUM_AutoPro_V4_2_6.lua]")
+        local srcTag = (srcKind == "local_file") and "[LOCAL V4.2.7]" or ((srcKind == "getgenv_code") and "[ENV]" or "[GITHUB — chep file vao RUM_AutoPro/RUM_AutoPro_V4_2_7.lua]")
         tpTitle.Text = on and ("TP RELOAD: ON  " .. (srcKind == "local_file" and "[LOCAL]" or "[WEB]")) or "TP RELOAD: OFF"
         tpTitle.TextColor3 = on and (PAL.greenSoft or PAL.text) or PAL.text
         tpSub.Text = hasCap and (on and ("queue_on_teleport " .. srcTag) or "Bat de tu nap lai Scanner khi qua Dungeon / World 2") or "Executor khong ho tro queue_on_teleport"
@@ -14228,7 +14247,7 @@ pillRound(pill); border(pill)
 local pillScale = mk("UIScale", pill, { Scale = 1 })
 local dot = mk("Frame", pill, { Position = UDim2.fromOffset(9, 11), Size = UDim2.fromOffset(6, 6), BackgroundColor3 = PAL.greenSoft, BorderSizePixel = 0 })
 pillRound(dot)
-local miniLabel = label(pill, "V4.2.6 | 0%", UDim2.fromOffset(20, 0), UDim2.new(1, -24, 1, -2), 10, PAL.text, true)
+local miniLabel = label(pill, "V4.2.7 | 0%", UDim2.fromOffset(20, 0), UDim2.new(1, -24, 1, -2), 10, PAL.text, true)
 miniLabel.TextTruncate = Enum.TextTruncate.AtEnd
 local miniTrack = mk("Frame", pill, { Position = UDim2.new(0, 0, 1, -2), Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = PAL.bgSurfaceHov, BorderSizePixel = 0 })
 local miniFill = mk("Frame", miniTrack, { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = PAL.accentGreen, BorderSizePixel = 0 })
@@ -14346,7 +14365,7 @@ function Hub:SetProgress(pct, title, desc, badge, waiting)
     else
         progFill.BackgroundColor3 = PAL.accentGreen; miniFill.BackgroundColor3 = PAL.accentGreen
         badgeLbl.BackgroundColor3 = PAL.bgSurfaceHov; badgeLbl.TextColor3 = PAL.greenSoft; dot.BackgroundColor3 = PAL.greenSoft
-        miniLabel.Text = string.format("V4.2.6 | %d%%", pct)
+        miniLabel.Text = string.format("V4.2.7 | %d%%", pct)
     end
     local phase = AP.runState.phase
     if AP.runState.state == "RUNNING" and phase ~= "PLAYTEST" then
@@ -15005,9 +15024,9 @@ else
         local pN = (okZ and zc == 1 and 1 or 0) + (okH and 1 or 0) + (okS and 1 or 0)
         AP.lastSelfTestReport = { status = (pN == 3) and "SMOKE_PASS_3_OF_3" or "SMOKE_FAIL", executedAtUtc = U.utc(), total = AP.SELF_TEST_TOTAL, executed = 3, pass = pN, fail = 3 - pN, scope = "BOOT_SMOKE_ONLY", results = {} }
     end)
-    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V4.2.6 Multi-World.")
+    AP.setRunState("NO_SAMPLES", "IDLE", "Ready RUM AutoPro x SCANxGPT V4.2.7 Multi-World.")
 end
-logMsg("INFO", ("RUM AutoPro x SCANxGPT V4.2.6 Multi-World ready! UI=%s | Exec=%s | Dir=%s"):format(
+logMsg("INFO", ("RUM AutoPro x SCANxGPT V4.2.7 Multi-World ready! UI=%s | Exec=%s | Dir=%s"):format(
     tostring(AP.UI_CONTAINER_KIND), tostring(AP.executorCaps and AP.executorCaps.executor or "?"), tostring(FS.ensureDir())))
 
 -- V4.2.5 Pre-Teleport auto-flush, Universe Place tracking, Teleport Handoff & queue_on_teleport reload
